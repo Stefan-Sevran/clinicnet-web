@@ -53,5 +53,5 @@ console.log('Validated preview bundle at ' + stage);
 
 if (mode !== '--check') {
   execFileSync('npx', ['wrangler', 'pages', 'deploy', '.', '--project-name', 'clinicnet-web',
-    '--branch', 'codex-ask-eden-preview', '--commit-hash', revision], { cwd: stage, stdio: 'inherit' });
+    '--branch', 'codex/ask-eden-preview', '--commit-hash', revision], { cwd: stage, stdio: 'inherit' });
 }
