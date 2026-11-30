@@ -1992,7 +1992,7 @@
         statusLabel ? null : event.status,
         showAppointment ? 'Appointment ' + new Intl.DateTimeFormat(undefined, {
           dateStyle: 'medium', timeStyle: 'short', timeZone
-        }).format(appointmentTime) + (event.details?.calendarEventId ? ' (Cebu time)' : '') :
+        }).format(appointmentTime) + (event.details?.calendarEventId ? ' (Philippine time)' : '') :
         event.occurred_at && new Date(event.occurred_at).toLocaleString(undefined, {
           dateStyle: 'medium', timeStyle: 'short', timeZone
         })].filter(Boolean).join(' · ');
