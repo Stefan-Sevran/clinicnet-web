@@ -14,7 +14,9 @@ const pages = [
 ];
 const read = file => readFileSync(join(source, file), 'utf8');
 const worker = read('_worker.js');
-if (!worker.includes('env.ASSETS.fetch') || !worker.includes('eden-webhook-staging.onrender.com')) {
+const stagingHost = 'eden-webhook-staging.onrender.com';
+if (!worker.includes('env.ASSETS.fetch')
+    || ![worker, read('clinic/index.html')].some(content => content.includes(stagingHost))) {
   throw Error('Use the existing staging preview bundle with its Cloudflare Worker and Render staging route.');
 }
 const assets = [...new Set(pages.flatMap(page => page.references))];
