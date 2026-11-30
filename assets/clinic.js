@@ -3231,12 +3231,19 @@
     if (!expected.accountId || !expected.locationId || expected.state !== returnedState) {
       throw Error('Messenger sign-in expired. Return to the Facebook connection step to try again.');
     }
-    if (!code) throw Error('Messenger authorization was cancelled. You can connect again when ready.');
     const { accountId, locationId } = expected;
-    const result = await request('/clinic/messenger/finish', {
-      method: 'POST', body: JSON.stringify({ accountId, locationId, code, state: returnedState })
-    });
-    await refreshAccounts(accountId);
+    let result;
+    try {
+      if (!code) throw Error('Messenger authorization was cancelled. You can connect again when ready.');
+      result = await request('/clinic/messenger/finish', {
+        method: 'POST', body: JSON.stringify({ accountId, locationId, code, state: returnedState })
+      });
+    } catch (error) {
+      await refreshAccounts(accountId, locationId);
+      focusSetupChannel({ accountId, locationId, channel: 'facebook_messenger' });
+      throw error;
+    }
+    await refreshAccounts(accountId, locationId);
     byId('clinic-location').value = locationId;
     loadAlertEmail();
     await refreshActivity();
