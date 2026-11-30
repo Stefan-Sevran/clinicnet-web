@@ -1797,6 +1797,17 @@
       }
       const hadFocus = body.contains(document.activeElement);
       body.replaceChildren(row);
+      if (channel === 'facebook_messenger' && messengerSetup?.calendarTest && canManageClinic) {
+        const testUrl = new URL('/pearlsmile-cebu/', location.origin);
+        testUrl.search = new URLSearchParams({ 'calendar-pilot': '1', locationId: messengerSetup.locationId });
+        testUrl.hash = 'pearlsmile-reception-chat-2026';
+        const websiteTest = document.createElement('a');
+        websiteTest.href = testUrl.href;
+        websiteTest.target = '_blank';
+        websiteTest.rel = 'noopener noreferrer';
+        websiteTest.textContent = 'Open website booking test';
+        body.append(bookingSettingsPanel(messengerSetup.locationId), websiteTest);
+      }
       if (hadFocus) heading.focus({preventScroll:true});
     }
     channelNav.hidden = workspaceView !== 'setup';
@@ -3189,6 +3200,71 @@
       status(message, connected ? 'success' : 'info');
     } catch (error) { status(error.message, 'error'); }
     finally { button.disabled = false; }
+  }
+
+  function bookingSettingsPanel(locationId) {
+    const panel = document.createElement('details');
+    panel.className = 'clinic-booking-settings';
+    panel.innerHTML = `<summary>Booking settings</summary>
+      <p class="clinic-booking-calendar"></p>
+      <form class="clinic-form">
+        <fieldset disabled>
+          <label>Service<input name="service" maxlength="80" required></label>
+          <fieldset class="clinic-booking-days"><legend>Booking days</legend>
+            ${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((day,i)=>
+              '<label><input type="checkbox" name="weekdays" value="'+i+'">'+day+'</label>').join('')}
+          </fieldset>
+          <div class="clinic-booking-fields">
+            <label>Opens<input type="time" name="opensAt" required></label>
+            <label>Closes<input type="time" name="closesAt" required></label>
+            <label>Break starts (optional)<input type="time" name="breakStartsAt"></label>
+            <label>Break ends (optional)<input type="time" name="breakEndsAt"></label>
+            <label>Duration (minutes)<input type="number" name="durationMinutes" min="15" max="180" required></label>
+            <label>Minimum notice (minutes)<input type="number" name="minimumNoticeMinutes" min="0" max="1440" required></label>
+          </div>
+          <button type="submit">Save booking settings</button>
+        </fieldset>
+        <p role="status"></p>
+      </form>`;
+    const form = panel.querySelector('form');
+    const fields = form.querySelector('fieldset');
+    const feedback = form.querySelector('[role="status"]');
+    let loaded = false;
+    let loading = false;
+    panel.addEventListener('toggle', async () => {
+      if (!panel.open || loaded || loading) return;
+      loading = true;
+      feedback.textContent = 'Loading booking settings…';
+      try {
+        const { rules, calendarName } = await request('/clinic/pilots/calendar/settings?' + new URLSearchParams({ locationId }));
+        panel.querySelector('.clinic-booking-calendar').textContent = calendarName + ' · Philippine time';
+        for (const [name,value] of Object.entries(rules)) {
+          if (name === 'weekdays') {
+            for (const input of form.querySelectorAll('[name="weekdays"]')) input.checked = value.includes(Number(input.value));
+          } else if (form.elements[name]) form.elements[name].value = value;
+        }
+        fields.disabled = false;
+        loaded = true;
+        feedback.textContent = '';
+      } catch (error) { feedback.textContent = error.message; }
+      finally { loading = false; }
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const values = new FormData(form);
+      const rules = Object.fromEntries(values);
+      rules.weekdays = values.getAll('weekdays').map(Number);
+      rules.durationMinutes = Number(rules.durationMinutes);
+      rules.minimumNoticeMinutes = Number(rules.minimumNoticeMinutes);
+      fields.disabled = true;
+      feedback.textContent = 'Saving booking settings…';
+      try {
+        await request('/clinic/pilots/calendar/settings', { method: 'PUT', body: JSON.stringify({ locationId, rules }) });
+        feedback.textContent = 'Booking settings saved.';
+      } catch (error) { feedback.textContent = error.message; }
+      finally { fields.disabled = false; }
+    });
+    return panel;
   }
 
   async function startMessenger(button, { accountId, locationId }) {
