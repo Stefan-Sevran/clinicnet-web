@@ -1766,21 +1766,22 @@
       } else if (messengerSetup) {
         const page = messengerSetup.clinicName || 'your Facebook Page';
         const verifying = connection?.status==='verifying';
-        detail.textContent = verifying?'Facebook approved. Send '+page+' a private test booking request, then check the connection.':
+        detail.textContent = verifying?(messengerSetup.calendarTest?'Facebook approved. Complete a test booking to check Messenger.':
+          'Facebook approved. Send '+page+' a private test booking request, then check the connection.'):
           connected?'Connected to '+page+'.':messengerSetup.preconfigured?'Verify the Messenger connection to '+page+'.':
             'Choose '+page+' in Facebook and approve access.';
         if (!connected || !messengerSetup.preconfigured) {
           const actionLabel = verifying?'Check connection':connected?'Reconnect Messenger':
             messengerSetup.preconfigured?'Verify Messenger':'Connect Messenger';
           row.append(channelButton(actionLabel,
-            button=>verifying?checkMessenger(button):startMessenger(button,messengerSetup),true));
+            button=>verifying?checkMessenger(button,messengerSetup):startMessenger(button,messengerSetup),true));
         }
         if ((verifying || (connected && messengerSetup.calendarTest)) && messengerSetup.pageUrl) {
           const testLink = document.createElement('a');
           testLink.href = messengerSetup.pageUrl;
           testLink.target = '_blank';
           testLink.rel = 'noopener noreferrer';
-          testLink.textContent = messengerSetup.calendarTest?'Open Facebook Page for test':'Open Facebook Page';
+          testLink.textContent = messengerSetup.calendarTest?'Open '+page+' for the test':'Open Facebook Page';
           row.append(testLink);
           if (messengerSetup.calendarTest) {
             const instruction = document.createElement('small');
@@ -3175,14 +3176,17 @@
     } finally { button.disabled = false; }
   }
 
-  async function checkMessenger(button) {
+  async function checkMessenger(button, setup) {
     button.disabled = true;
     try {
       await refreshActivity();
       const connected = state.connections.some(row => row.channel === 'facebook_messenger' && row.status === 'connected');
-      status(connected ? 'Messenger connected. Check Needs attention for the test inquiry.' :
-        'Waiting for a test inquiry and a reply. Try sending “I’d like to book a consultation next Tuesday afternoon.”',
-        connected ? 'success' : 'info');
+      const message = setup?.calendarTest
+        ? connected ? 'Messenger connected. After you confirm a test booking, check Daily Action.'
+          : 'Waiting for a Messenger reply. Send “Start a new test booking” to the connected Facebook Page.'
+        : connected ? 'Messenger connected. Check Needs attention for the test inquiry.'
+          : 'Waiting for a test inquiry and a reply. Try sending “I’d like to book a consultation next Tuesday afternoon.”';
+      status(message, connected ? 'success' : 'info');
     } catch (error) { status(error.message, 'error'); }
     finally { button.disabled = false; }
   }
