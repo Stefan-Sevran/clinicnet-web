@@ -3,6 +3,7 @@
   const query = new URLSearchParams(location.search);
   const calendarPilot = query.get('calendar-pilot') === '1';
   const patient = calendarPilot && query.get('patient') === '1';
+  const locationId = calendarPilot && !patient ? query.get('locationId') : null;
   if (calendarPilot && location.hostname !== 'codex-ask-eden-preview.clinicnet-web.pages.dev') return;
   if (!calendarPilot && query.get('workspace-pilot') !== '1') return;
 
@@ -118,7 +119,7 @@
         return;
       }
     }
-    const intro = message('PearlSmile Cebu booking test · Fictional patient, initial consultation only.', 'bot');
+    const intro = message('Clinic booking test · Fictional patient.', 'bot');
     input.placeholder = 'e.g. Can I book a consultation Friday morning?';
     input.maxLength = 240;
     const check = document.createElement('button');
@@ -139,6 +140,7 @@
     let working = false;
     let selectedTime;
     let requestId;
+    let calendarTerms;
     const weekdays = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
     const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
     const cebuTime = timestamp => new Date(timestamp + 8 * 60 * 60_000);
@@ -207,18 +209,23 @@
     async function calendarRequest(data, date) {
       const accessToken = patient ? patientToken : (await getSession()).access_token;
       const route = patient ? '/pilots/pearlsmile/patient-calendar' : '/clinic/pilots/pearlsmile/calendar';
-      const search = date ? '?' + new URLSearchParams({ date }) : '';
+      const params = new URLSearchParams();
+      if (date) params.set('date', date);
+      if (locationId) params.set('locationId', locationId);
+      const search = params.size ? '?' + params : '';
+      const body = patient ? { start: data?.start, expected: data?.expected }
+        : { ...data, ...(locationId && { locationId }) };
       const response = await fetch(api + route + search, {
         method: data ? 'POST' : 'GET', cache: 'no-store',
         signal: AbortSignal.timeout(30_000),
         headers: { Authorization: 'Bearer ' + accessToken,
           ...(data ? { 'Content-Type': 'application/json' } : {}) },
-        body: data ? JSON.stringify(patient ? { start: data.start } : data) : undefined
+        body: data ? JSON.stringify(body) : undefined
       });
       if (response.status === 409) return { taken: true };
       if (response.status === 401 || response.status === 403) {
         if (patient) throw Object.assign(Error('This patient test link is invalid or expired. Ask the clinic team for a new link.'), { invalidLink: true });
-        throw Error('Sign in with the account that can open Test Location in Clinic Workspace.');
+        throw Error('Sign in with the account that can open this test location in Clinic Workspace.');
       }
       if (!response.ok) throw Error('The test calendar is unavailable. Please try again.');
       return response.json();
@@ -234,7 +241,7 @@
       status.textContent = 'Checking that slot and saving your reservation…';
       messages.scrollTop = messages.scrollHeight;
       try {
-        const result = await calendarRequest({ start, requestId });
+        const result = await calendarRequest({ start, requestId, expected: calendarTerms });
         if (result.taken) {
           selectedTime = null;
           requestId = null;
@@ -248,8 +255,8 @@
           throw Error('The booking has not been confirmed yet.');
         }
         choices.replaceChildren();
-        status.textContent = 'Confirmed · ' + result.service + ' · ' + clock.format(new Date(start)) + ' (Cebu time).';
-        if (spoken) voice.reply('You’re booked for ' + voiceClock.format(new Date(start)) + ', Cebu time.');
+        status.textContent = 'Confirmed · ' + result.service + ' · ' + clock.format(new Date(start)) + ' (Philippine time).';
+        if (spoken) voice.reply('You’re booked for ' + voiceClock.format(new Date(start)) + ', Philippine time.');
         if (patient) return;
         const link = document.createElement('a');
         const workspace = new URLSearchParams({ view: 'daily', inbox: 'booked' });
@@ -283,34 +290,64 @@
       }
     }
 
-    function renderSlots(slots, date) {
-      status.textContent = slots.length ? 'Which consultation time works for you? All times are in Cebu time.' :
+    function confirmChoice(start) {
+      openReply();
+      const description = calendarTerms ? calendarTerms.service + ' · ' + calendarTerms.durationMinutes + ' minutes · ' : '';
+      status.textContent = description + clock.format(new Date(start)) + ' (Philippine time).';
+      const confirm = document.createElement('button');
+      confirm.type = 'button';
+      confirm.className = 'pearlsmile-pilot-action';
+      confirm.textContent = 'Confirm test booking';
+      confirm.addEventListener('click', () => choose(start));
+      choices.append(confirm);
+    }
+
+    function renderSlots(slots, date, offset = 0) {
+      status.textContent = slots.length ? 'Which consultation time works for you? All times are in Philippine time.' :
         date ? 'I don’t have open consultation times that day. Would another day work?' :
           'There are no open consultation times in the next seven days.';
-      for (const start of slots) {
+      choices.replaceChildren();
+      for (const start of slots.slice(offset, offset + 6)) {
         const choice = document.createElement('button');
         choice.type = 'button';
         choice.className = 'pearlsmile-pilot-action';
         choice.dataset.start = start;
         choice.textContent = clock.format(new Date(start));
-        choice.addEventListener('click', () => choose(start));
+        choice.addEventListener('click', () => confirmChoice(start));
         choices.append(choice);
+      }
+      if (slots.length > offset + 6) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'pearlsmile-pilot-action';
+        more.textContent = 'Show more times';
+        more.addEventListener('click', () => {
+          renderSlots(slots, date, offset + 6);
+          choices.querySelector('button')?.focus();
+        });
+        choices.append(more);
       }
       messages.scrollTop = messages.scrollHeight;
     }
 
-    async function showTimes(date) {
+    async function showTimes(date, time) {
       if (working) return;
       working = true;
       setAvailabilityControls(true);
       openReply();
       status.textContent = 'Checking the test calendar…';
       try {
-        const { slots } = await calendarRequest(undefined, date);
+        const { slots, service, durationMinutes } = await calendarRequest(undefined, date);
         if (date && slots.some(start => cebuTime(Date.parse(start)).toISOString().slice(0, 10) !== date)) {
           throw Error('I could not check that day. Try again or show all consultation times.');
         }
-        renderSlots(slots, date);
+        calendarTerms = service && durationMinutes ? { service, durationMinutes } : undefined;
+        const requested = date && time !== undefined && slots.find(start => {
+          const local = cebuTime(Date.parse(start));
+          return local.getUTCHours() * 60 + local.getUTCMinutes() === time;
+        });
+        if (requested) confirmChoice(requested);
+        else renderSlots(slots, date);
       } catch (error) {
         status.textContent = error.message;
         if (error.invalidLink) return;
@@ -334,12 +371,8 @@
       if (conflict) {
         const reply = 'I heard different dates. Which date should I check?';
         message(reply, 'bot');
-      } else if (/\b(afternoon|evening|tonight|p\.?m\.?)\b/.test(request) ||
-          (time !== undefined && (time < 600 || time >= 720))) {
-        const reply = 'The test offers morning consultations from 10:00 a.m. to noon Cebu time. Would a morning work?';
-        message(reply, 'bot');
       } else if (date || /\b(book|schedule|reserve|available|availability|appointment|consultation|morning|slots?|times?|days)\b/.test(request)) {
-        void showTimes(date);
+        void showTimes(date, time);
       } else {
         const reply = 'I can help book a fictional initial consultation. What day works for you?';
         message(reply, 'bot');
@@ -453,7 +486,8 @@
         const { date: saidDate } = requestedDay(lastTranscript);
         if (item.name === 'list_consultation_times') {
           const date = saidDate || args.date || undefined;
-          const { slots } = await calendarRequest(undefined, date);
+          const { slots, service, durationMinutes } = await calendarRequest(undefined, date);
+          calendarTerms = service && durationMinutes ? { service, durationMinutes } : undefined;
           if (call !== current || working || selectedTime) return { error: 'The calendar request was interrupted.' };
           const nextDay = !date && slots.length > 1
             ? slots.find(start => dayKey(cebuTime(Date.parse(start))) !== dayKey(cebuTime(Date.parse(slots[0]))))
@@ -463,7 +497,7 @@
           if (offered.length) {
             openReply();
             renderSlots(offered, date);
-            status.textContent = 'Available consultation times (Cebu time)';
+            status.textContent = 'Available consultation times (Philippine time)';
           } else {
             choices?.querySelectorAll('button').forEach(choice => { choice.disabled = true; });
           }
@@ -513,7 +547,8 @@
           } });
         }
         if (pending) {
-          const text = 'That’s ' + voiceClock.format(new Date(pending.start)) + ', Cebu time. Shall I book it for you?';
+          const appointment = calendarTerms ? ' for ' + calendarTerms.service + ', ' + calendarTerms.durationMinutes + ' minutes' : '';
+          const text = 'That’s ' + voiceClock.format(new Date(pending.start)) + ', Philippine time' + appointment + '. Shall I book it for you?';
           message(text, 'bot');
           messages.scrollTop = messages.scrollHeight;
           reply(text, true);
