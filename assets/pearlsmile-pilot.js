@@ -302,10 +302,15 @@
       choices.append(confirm);
     }
 
-    function renderSlots(slots, date, offset = 0) {
-      status.textContent = slots.length ? 'Which consultation time works for you? All times are in Philippine time.' :
-        date ? 'I don’t have open consultation times that day. Would another day work?' :
-          'There are no open consultation times in the next seven days.';
+    function renderSlots(slots, date, offset = 0, requestedTimeLabel) {
+      if (requestedTimeLabel) {
+        const alternatives = slots.length ? ' Would one of these times work for you?' : ' Would another day work?';
+        status.textContent = requestedTimeLabel + ' Philippine time isn’t available.' + alternatives;
+      } else {
+        status.textContent = slots.length ? 'Which consultation time works for you? All times are in Philippine time.' :
+          date ? 'I don’t have open consultation times that day. Would another day work?' :
+            'There are no open consultation times in the next seven days.';
+      }
       choices.replaceChildren();
       for (const start of slots.slice(offset, offset + 6)) {
         const choice = document.createElement('button');
@@ -346,8 +351,14 @@
           const local = cebuTime(Date.parse(start));
           return local.getUTCHours() * 60 + local.getUTCMinutes() === time;
         });
-        if (requested) confirmChoice(requested);
-        else renderSlots(slots, date);
+        if (requested) {
+          confirmChoice(requested);
+        } else if (date && time >= 0 && time < 24 * 60) {
+          const localMidnight = Date.parse(date + 'T00:00:00+08:00');
+          renderSlots(slots, date, 0, voiceClock.format(localMidnight + time * 60_000));
+        } else {
+          renderSlots(slots, date);
+        }
       } catch (error) {
         status.textContent = error.message;
         if (error.invalidLink) return;
