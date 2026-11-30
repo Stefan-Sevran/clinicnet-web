@@ -30,6 +30,13 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
 .clinic-channel { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid #ece8f4; border-radius: 13px; }
 .clinic-channel strong, .clinic-channel small { display: block; }
 .clinic-channel small { margin-top: 5px; color: #645d78; }
+.clinic-booking-settings { margin: 14px 0; padding: 14px; border: 1px solid #e7def4; border-radius: 13px; }
+.clinic-booking-settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.clinic-booking-settings .clinic-booking-days { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 14px 0; }
+.clinic-booking-days legend { margin-bottom: 6px; font-weight: 700; }
+.clinic-booking-days label { display: inline-flex; align-items: center; gap: 5px; }
+.clinic-booking-days input { width: auto; min-height: 0; accent-color: #5130ab; }
+.clinic-booking-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; margin-bottom: 14px; }
 .clinic-events { display: grid; gap: 8px; }
 .clinic-event { padding: 12px 14px; border: 1px solid #ece8f4; border-radius: 12px; }
 .clinic-event strong { display: block; margin-bottom: 4px; }
