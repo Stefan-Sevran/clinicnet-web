@@ -1120,3 +1120,16 @@ body.clinic-workspace-signed-in #clinic-dashboard .clinic-inbox-filters button[a
 .clinic-support-dialog #clinic-send-feedback[hidden] { display: none; }
 .clinic-support-dialog #clinic-send-feedback { margin-block: .75rem 1.25rem; }
 .clinic-support-dialog #clinic-send-feedback textarea { width: 100%; box-sizing: border-box; }
+
+.clinic-panel .clinic-today-booking[data-next="true"] { border-color: #9472e5; background: #f5efff; }
+.clinic-today-booking small { margin-block-end: .3rem; }
+.clinic-time-finder { margin-block: .85rem; padding: .75rem; border: 1px solid #e7def4; border-radius: .7rem; }
+.clinic-time-finder > summary { font-weight: 700; cursor: pointer; }
+.clinic-time-finder p { margin-block: .5rem; }
+.clinic-time-finder-fields { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.clinic-time-finder-fields label { display: grid; gap: .25rem; font-size: .9rem; min-width: 0; }
+.clinic-time-finder-fields :is(input, select) {
+  box-sizing: border-box; max-width: 100%; min-height: 2.75rem; padding-inline: .45rem;
+  border: 1px solid #ded8ed; border-radius: .45rem; background: white; color: inherit; font: inherit;
+}
+.clinic-time-finder ul { padding-inline-start: 1.3rem; }
