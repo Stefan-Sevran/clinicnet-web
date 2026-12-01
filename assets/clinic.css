@@ -37,6 +37,28 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
 .clinic-booking-days label { display: inline-flex; align-items: center; gap: 5px; }
 .clinic-booking-days input { width: auto; min-height: 0; accent-color: #5130ab; }
 .clinic-booking-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; margin-bottom: 14px; }
+.clinic-booking-guide {
+  margin-block-start: 1rem;
+  padding: clamp(.85rem, 2.5vw, 1.5rem);
+  border: 1px solid #e7def4;
+  border-radius: 13px;
+}
+.clinic-booking-guide h3, .clinic-booking-guide h4 { margin: 0 0 .45rem; }
+.clinic-booking-steps { padding-inline-start: 1.45rem; margin-block-end: 0; }
+.clinic-booking-steps > li { padding-block: .9rem; border-block-start: 1px solid #eee8f6; }
+.clinic-booking-steps > li::marker { color: #5130ab; font-weight: 700; }
+.clinic-booking-guide p { margin: .35rem 0; }
+.clinic-booking-guide [data-booking-actions] { align-items: center; margin-block: .65rem; }
+.clinic-booking-guide [data-booking-result]:not(:empty) {
+  margin-block-start: .75rem;
+  padding: .7rem .85rem;
+  border-radius: .5rem;
+  background: #f6f2fb;
+}
+.clinic-booking-availability ul, .clinic-booking-guide [data-booking-result] ul {
+  margin-block: .35rem .6rem;
+  padding-inline-start: 1.3rem;
+}
 .clinic-events { display: grid; gap: 8px; }
 .clinic-event { padding: 12px 14px; border: 1px solid #ece8f4; border-radius: 12px; }
 .clinic-event strong { display: block; margin-bottom: 4px; }
