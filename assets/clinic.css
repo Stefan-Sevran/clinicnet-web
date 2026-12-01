@@ -59,6 +59,38 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
   margin-block: .35rem .6rem;
   padding-inline-start: 1.3rem;
 }
+.clinic-journey {
+  box-sizing: border-box;
+  width: min(36rem, calc(100% - 1.5rem));
+  max-height: calc(100% - 1.5rem);
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid #e7def4;
+  border-radius: 1.2rem;
+  background: white;
+  color: #211936;
+  box-shadow: 0 1.25rem 4rem #22113d33;
+}
+.clinic-journey::backdrop { background: #22153e80; }
+.clinic-journey h2 { margin: 0; font-size: clamp(1.45rem, 5vw, 2rem); }
+.clinic-journey > p { margin: .55rem 0 1.25rem; color: #554a68; }
+.clinic-journey-options { display: grid; gap: .6rem; }
+.clinic-journey button {
+  min-height: 2.75rem;
+  padding: .65rem .9rem;
+  border: 1px solid #5130ab;
+  border-radius: .65rem;
+  background: #5130ab;
+  color: white;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.clinic-journey button.clinic-secondary { border-color: #dcd0f5; background: white; color: #47318a; }
+.clinic-journey-options button.clinic-secondary { text-align: start; }
+.clinic-journey-options button.clinic-secondary:hover { background: #f5effd; }
+.clinic-journey button:focus-visible { outline: 3px solid #7958d6; outline-offset: 2px; }
+.clinic-journey-options small { display: block; margin-block-start: .2rem; color: #554a68; font-weight: 400; }
+.clinic-journey-nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: 1.1rem; }
 .clinic-events { display: grid; gap: 8px; }
 .clinic-event { padding: 12px 14px; border: 1px solid #ece8f4; border-radius: 12px; }
 .clinic-event strong { display: block; margin-bottom: 4px; }
