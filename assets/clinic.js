@@ -5,6 +5,7 @@
   const byId = id => document.getElementById(id);
   const state = { client: null, session: null, accounts: [], locations: [], connections: [], followups: new Map(), generation: 0 };
   const messengerStorageKey = 'eden-messenger-oauth';
+  const googleStorageKey = 'eden-google-calendar-oauth';
   const ownerSetupKey = 'eden-messenger-details';
   const ownerSetupLifetime = 30 * 60 * 1000;
   const workspaceId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -33,7 +34,11 @@
   let messengerReturn = query.get('state')?.startsWith('eden-messenger.') ? {
     state: query.get('state'), code: query.get('code')
   } : null;
-  if (messengerReturn) history.replaceState(null, '', location.pathname);
+  let googleReturn = window.edenClinicPreview && query.get('state')?.startsWith('eden-google.') ? {
+    state: query.get('state'), code: query.get('code')
+  } : null;
+  let googleSelection;
+  if (messengerReturn || googleReturn) history.replaceState(null, '', location.pathname);
   let ownerSetup = receiveOwnerSetup();
   let importedLocation;
   let messengerSetupAvailable = false;
@@ -3545,6 +3550,107 @@
     finally { button.disabled = false; }
   }
 
+  async function finishGoogleCalendar() {
+    const response = googleReturn;
+    googleReturn = null;
+    let saved;
+    try {
+      saved = JSON.parse(sessionStorage.getItem(googleStorageKey));
+      sessionStorage.removeItem(googleStorageKey);
+    } catch {}
+    if (!saved || saved.state !== response.state || saved.userId !== state.session?.user?.id) {
+      return 'Google sign-in expired. Start again from booking setup.';
+    }
+    initialSelection = { accountId:saved.accountId, locationId:saved.locationId, channel:'facebook_messenger' };
+    if (!response.code) return 'Google access was not granted. You can try again from booking setup.';
+    try {
+      const result = await request('/clinic/pilots/calendar/google/finish', {
+        method:'POST', body:JSON.stringify({ locationId:saved.locationId, ...response })
+      });
+      googleSelection = { ...result, userId:saved.userId, locationId:saved.locationId };
+    } catch {
+      return 'Couldn’t verify Google Calendar access. Try again from booking setup.';
+    }
+  }
+
+  function googleCalendarChooser(accountId, locationId) {
+    const path = '/clinic/pilots/calendar/google';
+    const userId = state.session?.user?.id;
+    const panel = document.createElement('div');
+    panel.hidden = true;
+    const statusLine = document.createElement('p');
+    statusLine.setAttribute('role', 'status');
+    const actions = document.createElement('div');
+    actions.className = 'clinic-appointment-actions';
+    panel.append(statusLine, actions);
+    const current = () => state.session?.user?.id === userId &&
+      byId('clinic-account').value === accountId && byId('clinic-location').value === locationId;
+    const post = (action, fields = {}) => request(path + '/' + action, {
+      method:'POST', body:JSON.stringify({ locationId, ...fields })
+    });
+    function show(calendar) {
+      panel.hidden = false;
+      statusLine.textContent = calendar
+        ? 'Google Calendar verified · ' + calendar.name + (calendar.timeZone ? ' · ' + calendar.timeZone : '') +
+          '. Test bookings use the assigned test calendar.'
+        : 'Connect a Google Calendar to verify access.';
+      const connect = channelButton(calendar ? 'Choose a different Google Calendar' : 'Connect Google Calendar', async button => {
+        button.disabled = true;
+        try {
+          const result = await post('start');
+          if (!current()) return;
+          sessionStorage.setItem(googleStorageKey, JSON.stringify({state:result.state, accountId, locationId, userId}));
+          location.assign(result.url);
+        } catch {
+          if (current()) statusLine.textContent = 'Couldn’t start Google sign-in. Try again.';
+        } finally { button.disabled = false; }
+      }, true);
+      actions.replaceChildren(connect);
+    }
+    const pending = googleSelection?.locationId === locationId && googleSelection.userId === userId && googleSelection;
+    if (pending && pending.calendars.length) {
+      panel.hidden = false;
+      statusLine.textContent = 'Choose the Google Calendar your clinic uses for appointments.';
+      const label = document.createElement('label');
+      const select = document.createElement('select');
+      label.append('Clinic calendar ', select);
+      const prompt = document.createElement('option');
+      prompt.value = '';
+      prompt.textContent = 'Choose a calendar';
+      select.append(prompt);
+      for (const calendar of pending.calendars) {
+        const option = document.createElement('option');
+        option.value = calendar.id;
+        option.textContent = calendar.name + (calendar.timeZone ? ' · ' + calendar.timeZone : '');
+        select.append(option);
+      }
+      const save = channelButton('Verify calendar', async button => {
+        if (!select.value || !current()) return;
+        button.disabled = select.disabled = true;
+        try {
+          const calendar = await post('select', { selection:pending.selection, calendarId:select.value });
+          if (googleSelection === pending) googleSelection = null;
+          if (current()) show(calendar);
+        } catch {
+          statusLine.textContent = 'Couldn’t verify that calendar. Check your access or reconnect Google.';
+        } finally { button.disabled = select.disabled = false; }
+      });
+      actions.append(label, save, channelButton('Reconnect Google', () => {
+        if (googleSelection === pending) googleSelection = null;
+        show(null);
+        actions.querySelector('button').focus();
+      }, true));
+    } else if (pending) {
+      show(null);
+      statusLine.textContent = 'No writable calendars were found for this Google account. Connect an account that can edit the clinic calendar.';
+    } else {
+      void request(path + '?' + new URLSearchParams({locationId})).then(result => {
+        if (current() && result.enabled) show(result.calendar);
+      }).catch(() => {});
+    }
+    return panel;
+  }
+
   function bookingSetup({ accountId, locationId, clinicName, pageUrl }, facebookApproved) {
     const guide = document.createElement('section');
     guide.className = 'clinic-booking-guide';
@@ -3570,6 +3676,7 @@
     field('page').textContent = (clinicName || 'Your Facebook Page') +
       (facebookApproved ? ' · Facebook access approved' : ' · Connect Facebook above');
     calendarLabel.textContent = 'Open Booking settings to see the assigned test calendar and preview its availability.';
+    field('calendar').after(googleCalendarChooser(accountId, locationId));
     field('settings').append(bookingSettingsPanel(locationId, name => {
       calendarLabel.textContent = name + ' · Philippine time';
     }, clock));
@@ -3923,6 +4030,7 @@
     status('Opening your clinic…');
     byId('clinic-identity').textContent = 'Signed in as ' + (session.user?.email || 'clinic member');
     try {
+      const googleError = googleReturn && await finishGoogleCalendar();
       if (messengerReturn) await finishMessenger();
       else {
         const invitation = await acceptWorkspaceInvite();
@@ -3938,6 +4046,7 @@
           switchWorkspaceView(requestedView,!canManageClinic);
         } else focusSetupChannel(selection);
         if (state.locations.length) initialSelection = null;
+        if (googleError) status(googleError, 'error');
         if (!invitation && testReturn && setupTest?.testId === testReturn.testId && !guide.hidden) {
           switchWorkspaceView('setup');
           channelSteps.find(step=>step.channel==='facebook_messenger').panel.open = true;
