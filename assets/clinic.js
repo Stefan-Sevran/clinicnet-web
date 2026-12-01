@@ -2502,12 +2502,33 @@
         </select></label>
         <button type="button" class="clinic-secondary">Refresh times</button>
       </div>
-      <p role="status"></p><div data-time-options></div>`;
+      <p role="status"></p><div data-time-options></div>
+      <form hidden class="clinic-form clinic-time-booking">
+        <fieldset>
+          <legend>Confirm test booking</legend>
+          <p data-selected-time></p>
+          <label>Fictional patient name<input name="patientName" maxlength="80" required value="Test Patient"></label>
+          <div class="clinic-appointment-actions">
+            <button type="submit">Confirm test booking</button>
+            <button type="button" class="clinic-secondary" data-cancel-booking>Choose another time</button>
+          </div>
+        </fieldset>
+      </form><p role="status" data-booking-feedback></p>`;
     const date = panel.querySelector('input');
     const period = panel.querySelector('select');
     const refresh = panel.querySelector('button');
     const status = panel.querySelector('[role="status"]');
     const results = panel.querySelector('[data-time-options]');
+    const form = panel.querySelector('form');
+    const fields = form.querySelector('fieldset');
+    const name = form.elements.patientName;
+    const cancel = form.querySelector('[data-cancel-booking]');
+    const submit = form.querySelector('[type="submit"]');
+    const feedback = panel.querySelector('[data-booking-feedback]');
+    function current() {
+      return panel.isConnected && scopeKey ===
+        [state.session?.user?.id, byId('clinic-account').value, byId('clinic-location').value].join(':');
+    }
     const timeZone = 'Asia/Manila';
     const dateKey = new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short' });
     const hour = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' });
@@ -2515,7 +2536,72 @@
       timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
     });
     let slots = [];
-    let service = '';
+    let terms;
+    let canBook = false;
+    let booking;
+
+    function choose(slot) {
+      if (booking || !current()) return;
+      booking = { start:slot, requestId:crypto.randomUUID(), locationId, expected:terms };
+      feedback.textContent = '';
+      form.querySelector('[data-selected-time]').textContent =
+        clock.format(new Date(slot)) + ' · Philippine time · ' + terms.service + ' · ' + terms.durationMinutes + ' minutes';
+      form.hidden = false;
+      results.hidden = true;
+      refresh.disabled = date.disabled = period.disabled = true;
+      name.focus();
+    }
+
+    function closeBooking() {
+      booking = undefined;
+      form.reset();
+      form.hidden = true;
+      results.hidden = false;
+      refresh.disabled = date.disabled = period.disabled = false;
+      name.readOnly = cancel.disabled = false;
+      submit.textContent = 'Confirm test booking';
+    }
+
+    cancel.addEventListener('click', () => {
+      closeBooking();
+      results.querySelector('button')?.focus();
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!booking || fields.disabled || !current()) return;
+      const patientName = booking.patientName || name.value.trim();
+      if (!patientName) {
+        feedback.textContent = 'Enter a fictional patient name.';
+        name.focus();
+        return;
+      }
+      booking.patientName = patientName;
+      fields.disabled = true;
+      feedback.textContent = 'Confirming the test appointment…';
+      try {
+        const result = await request('/clinic/pilots/calendar/staff-booking', {
+          method:'POST', body:JSON.stringify(booking)
+        });
+        if (!current()) return;
+        if (result.status !== 'CONFIRMED' || result.start !== booking.start) throw Error('Missing confirmation');
+        closeBooking();
+        feedback.textContent = 'Test appointment confirmed for ' + clock.format(new Date(result.start)) + ' (Philippine time).';
+        refresh.focus();
+        await Promise.allSettled([loadTimes(), refreshActivity(true)]);
+      } catch (error) {
+        if (!current()) return;
+        if (error.status === 409) {
+          closeBooking();
+          feedback.textContent = 'That time is no longer available or the booking settings changed. Choose another opening below.';
+          refresh.focus();
+          await loadTimes();
+        } else {
+          name.readOnly = cancel.disabled = true;
+          submit.textContent = 'Retry confirmation';
+          feedback.textContent = 'The booking hasn’t been confirmed here yet. Retry to check the same appointment.';
+        }
+      } finally { fields.disabled = false; }
+    });
     let busy = false;
     let ready = false;
 
@@ -2524,13 +2610,18 @@
       const times = slots.filter(slot => Date.parse(slot) > Date.now() &&
         (!date.value || dateKey.format(new Date(slot)) === date.value) &&
         (!period.value || (Number(hour.format(new Date(slot))) < 12) === (period.value === 'morning')));
-      status.textContent = times.length ? service + ' · ' + times.length + (times.length === 1 ? ' opening' : ' openings') :
+      status.textContent = times.length ? terms.service + ' · ' + terms.durationMinutes + ' minutes · ' + times.length + (times.length === 1 ? ' opening' : ' openings') :
         'No available times match these filters in the next seven days.';
       function list(items) {
         const element = document.createElement('ul');
         for (const slot of items) {
           const row = document.createElement('li');
           row.textContent = clock.format(new Date(slot));
+          if (canBook) {
+            const button = channelButton('Book this time', () => choose(slot), true);
+            button.setAttribute('aria-label', 'Book ' + row.textContent + ' Philippine time');
+            row.append(' ', button);
+          }
           element.append(row);
         }
         return element;
@@ -2547,7 +2638,7 @@
     }
 
     async function loadTimes() {
-      if (busy) return;
+      if (busy || booking) return;
       refresh.disabled = busy = true;
       ready = false;
       results.replaceChildren();
@@ -2559,9 +2650,10 @@
       if (date.value && (date.value < today || date.value > lastDay)) date.value = '';
       try {
         const data = await request('/clinic/pilots/pearlsmile/calendar?' + new URLSearchParams({ locationId }), { cache: 'no-store' });
-        if (!panel.isConnected || byId('clinic-location').value !== locationId) return;
+        if (!current()) return;
         slots = data.slots;
-        service = data.service + ' · ' + data.durationMinutes + ' minutes';
+        terms = { service:data.service, durationMinutes:data.durationMinutes };
+        canBook = data.staffBookingAvailable === true;
         ready = true;
         showTimes();
       } catch (error) {
