@@ -2444,12 +2444,13 @@
     const calendarTest = window.edenClinicPreview && messengerSetups.some(setup =>
       setup.locationId === locationId && setup.accountId === byId('clinic-account').value && setup.calendarTest);
     renderDailyTimeFinder(scope, calendarTest ? locationId : null);
+    renderNativeCalendarButton(scope, calendarTest ? locationId : null);
 
     const appointments = dailyEvents.flatMap(event => {
       const latest = state.followups.get(event.event_key);
       const test = event.details?.demo === true;
       const calendarBooking = event.kind === 'booking.updated' && event.status === 'CONFIRMED' &&
-        event.details?.calendarEventId;
+        (event.details?.calendarEventId || event.details?.nativeCalendar);
       if (test && !(calendarTest && calendarBooking)) return [];
       if (event.kind === 'booking.cancelled' || latest?.recorded_action === 'cancelled' || latest?.action === 'cancelled') return [];
       const date = Date.parse(latest?.action === 'booked' ? latest.appointment_at :
@@ -2485,6 +2486,198 @@
       row.addEventListener('click', () => openBookedActivity(event.event_key, false, test ? 'all' : 'booked'));
       list.append(row);
     }
+  }
+
+  function renderNativeCalendarButton(scope, locationId) {
+    const previous = scope.parentElement.querySelector('[data-native-calendar-button]');
+    const accountId = byId('clinic-account').value;
+    const userId = state.session?.user?.id;
+    const key = [userId, accountId, locationId].join(':');
+    if (locationId && previous?.dataset.nativeCalendarButton === key) return;
+    previous?.remove();
+    if (!locationId) return;
+    const button = channelButton('Open Eden Calendar', () => {
+      openNativeCalendar(button, locationId, accountId, userId);
+    }, true);
+    button.dataset.nativeCalendarButton = key;
+    scope.after(button);
+  }
+
+  function openNativeCalendar(trigger, locationId, accountId, userId) {
+    const timeZone = clinicTimeZone(locationId);
+    const today = clinicDateTimeValue(new Date().toISOString(), timeZone).slice(0, 10);
+    let week = new Date(today + 'T12:00:00Z');
+    week.setUTCDate(week.getUTCDate() - (week.getUTCDay() + 6) % 7);
+    const path = '/clinic/pilots/native-calendar';
+    const dialog = document.createElement('dialog');
+    dialog.className = 'clinic-journey clinic-native-calendar';
+    dialog.setAttribute('aria-labelledby', 'clinic-native-calendar-title');
+    dialog.innerHTML = `<h2 id="clinic-native-calendar-title" tabindex="-1">Eden Calendar</h2>
+      <p data-calendar-scope></p>
+      <div class="clinic-appointment-actions" data-calendar-nav></div>
+      <p role="status" data-calendar-feedback></p>
+      <section data-calendar-week aria-label="Week schedule"></section>
+      <form class="clinic-form" hidden>
+        <fieldset>
+          <legend></legend>
+          <label data-entry-title>Name<input name="title" maxlength="120"></label>
+          <label data-entry-service>Service<input name="service" maxlength="100"></label>
+          <label data-entry-start>Local date and time<input type="datetime-local" name="localStart"></label>
+          <label data-entry-minutes>Duration in minutes<input type="number" name="minutes" min="5" max="1440" step="1"></label>
+          <div class="clinic-appointment-actions">
+            <button type="submit">Save</button><button type="button" class="clinic-secondary" data-entry-back>Back to week</button>
+          </div>
+        </fieldset>
+      </form>`;
+    const field = name => dialog.querySelector('[data-calendar-' + name + ']');
+    field('scope').textContent = 'Staging schedule · Fictional appointments only · ' + timeZone;
+    const nav = field('nav'), feedback = field('feedback'), list = field('week');
+    const form = dialog.querySelector('form');
+    const fields = form.querySelector('fieldset');
+    const submit = form.querySelector('[type="submit"]');
+    const weekLabel = document.createElement('p');
+    let draft, busy = false, readId = 0;
+    const localClock = new Intl.DateTimeFormat(undefined, { timeZone, timeStyle:'short' });
+    const dayLabel = new Intl.DateTimeFormat(undefined, {
+      timeZone:'UTC', weekday:'long', month:'short', day:'numeric'
+    });
+    const isoDay = day => day.toISOString().slice(0, 10);
+    const current = () => dialog.open && state.session?.user?.id === userId &&
+      byId('clinic-account').value === accountId && byId('clinic-location').value === locationId;
+
+    function edit(action, kind, entry) {
+      draft = { locationId, id:entry?.id || crypto.randomUUID(), action, kind, revision:entry?.revision };
+      form.reset();
+      const adding = action === 'add';
+      const appointment = kind === 'appointment';
+      const timing = action !== 'cancel';
+      const title = adding ? (appointment ? 'Book a test appointment' : 'Block time') :
+        (timing ? 'Move ' : 'Cancel ') + (appointment ? 'appointment' : 'time block');
+      form.querySelector('legend').textContent = title + (entry ? ' · ' + entry.title : '');
+      submit.textContent = timing ? 'Save' : 'Confirm cancellation';
+      for (const [label, input, active] of [
+        ['title', 'title', adding], ['service', 'service', adding && appointment],
+        ['start', 'localStart', timing], ['minutes', 'minutes', timing]
+      ]) {
+        form.querySelector('[data-entry-' + label + ']').hidden = !active;
+        form.elements[input].disabled = !active;
+        form.elements[input].required = active;
+      }
+      form.elements.minutes.value = entry ? Math.round((Date.parse(entry.ends_at) - Date.parse(entry.starts_at)) / 60000) : 30;
+      if (entry) form.elements.localStart.value = clinicDateTimeValue(entry.starts_at, timeZone);
+      else if (isoDay(week) > today) form.elements.localStart.value = isoDay(week) + 'T10:00';
+      ++readId;
+      feedback.textContent = '';
+      list.hidden = nav.hidden = weekLabel.hidden = true;
+      form.hidden = false;
+      (adding ? form.elements.title : timing ? form.elements.localStart : submit).focus();
+    }
+
+    function showWeek() {
+      draft = undefined;
+      form.hidden = true;
+      list.hidden = nav.hidden = weekLabel.hidden = false;
+    }
+
+    async function readWeek(message) {
+      const attempt = ++readId;
+      const start = isoDay(week);
+      const days = Array.from({length:7}, (_, index) => new Date(week.getTime() + index * 86400000));
+      weekLabel.textContent = dayLabel.format(days[0]) + ' – ' + dayLabel.format(days[6]);
+      list.replaceChildren();
+      feedback.textContent = message || 'Loading week…';
+      try {
+        const entries = await request(path + '?' + new URLSearchParams({locationId, week:start}), {cache:'no-store'});
+        if (!current() || attempt !== readId) return;
+        for (const day of days) {
+          const section = document.createElement('section');
+          section.className = 'clinic-native-day';
+          const heading = document.createElement('h3');
+          heading.textContent = dayLabel.format(day);
+          section.append(heading);
+          const matching = entries.filter(entry => {
+            const entryDay = clinicDateTimeValue(entry.starts_at, timeZone).slice(0, 10);
+            return isoDay(day) === (entryDay < start ? start : entryDay);
+          });
+          if (!matching.length) {
+            const label = document.createElement('p');
+            label.textContent = 'No entries';
+            section.append(label);
+          }
+          for (const entry of matching) {
+            const row = document.createElement('article');
+            const label = document.createElement('p');
+            label.textContent = localClock.format(new Date(entry.starts_at)) + ' – ' +
+              localClock.format(new Date(entry.ends_at)) + ' · ' + entry.title + ' · ' +
+              (entry.kind === 'block' ? 'Blocked' : entry.service);
+            const actions = document.createElement('div');
+            actions.className = 'clinic-appointment-actions';
+            actions.append(channelButton('Move', () => edit('move', entry.kind, entry), true),
+              channelButton(entry.kind === 'block' ? 'Remove block' : 'Cancel appointment',
+                () => edit('cancel', entry.kind, entry), true));
+            row.append(label, actions);
+            section.append(row);
+          }
+          list.append(section);
+        }
+        feedback.textContent = message || '';
+      } catch {
+        if (current() && attempt === readId) feedback.textContent = 'Couldn’t load this week. Try Refresh week.';
+      }
+    }
+
+    function changeWeek(days) {
+      week.setUTCDate(week.getUTCDate() + days);
+      void readWeek();
+    }
+
+    nav.append(channelButton('Previous week', () => changeWeek(-7), true),
+      channelButton('Next week', () => changeWeek(7), true),
+      channelButton('Refresh week', () => readWeek(), true),
+      channelButton('Book appointment', () => edit('add', 'appointment')),
+      channelButton('Block time', () => edit('add', 'block'), true));
+    nav.after(weekLabel);
+    form.querySelector('[data-entry-back]').addEventListener('click', () => {
+      showWeek();
+      void readWeek();
+      nav.querySelector('button').focus();
+    });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!draft || busy || !current()) return;
+      const payload = { ...draft,
+        title:form.elements.title.value.trim(), service:form.elements.service.value.trim(),
+        localStart:form.elements.localStart.value, minutes:Number(form.elements.minutes.value) };
+      busy = fields.disabled = true;
+      feedback.textContent = 'Saving…';
+      try {
+        await request(path, {method:'POST', body:JSON.stringify(payload)});
+        if (!current()) return;
+        if (payload.action !== 'cancel') {
+          week = new Date(payload.localStart.slice(0, 10) + 'T12:00:00Z');
+          week.setUTCDate(week.getUTCDate() - (week.getUTCDay() + 6) % 7);
+        }
+        showWeek();
+        void readWeek(payload.action === 'cancel' ? 'Entry removed from the schedule.' : 'Saved to Eden Calendar.');
+        void refreshActivity(true).catch(() => {});
+        nav.querySelector('button').focus();
+      } catch (error) {
+        if (current()) feedback.textContent = error.status === 409
+          ? 'That time overlaps or the entry has changed. Choose another time or return to the week and refresh.'
+          : 'Couldn’t confirm the save. Retry the same details or return to the week to check.';
+      } finally { busy = fields.disabled = false; }
+    });
+    const close = channelButton('Close calendar', () => { if (!busy) dialog.close(); }, true);
+    dialog.append(close);
+    dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (trigger.isConnected) trigger.focus({preventScroll:true});
+    }, {once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.querySelector('h2').focus();
+    void readWeek();
   }
 
   function renderDailyTimeFinder(scope, locationId) {
