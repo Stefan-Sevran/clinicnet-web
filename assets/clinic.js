@@ -1522,6 +1522,10 @@
     byId('clinic-connect-location').textContent = clinic?.name || '';
     const connected = channelSteps.filter(step=>step.link.dataset.connected==='true').length;
     byId('clinic-connect-progress').textContent = connected + ' of ' + channelSteps.length + ' connected';
+    if (window.edenClinicPreview && canManageClinic && clinic) {
+      renderSetupJourney(clinic.id);
+      return;
+    }
 
     const priority = ['action_required','disconnected','facts','verifying','unconfigured'];
     const messenger = channelSteps.find(step => step.channel === 'facebook_messenger');
@@ -1545,6 +1549,146 @@
       event.preventDefault();
       next.link.click();
     };
+  }
+
+  const journeyChannels = {
+    website_chat: { label: 'Website chat', hint: 'Help visitors on your clinic website.', action: 'Open website setup' },
+    facebook_messenger: { label: 'Facebook Messenger', hint: 'Reply to patients who message your Page.', action: 'Open Messenger setup' },
+    ai_phone: { label: 'AI phone', hint: 'Catch calls your team can’t answer.', action: 'Open phone setup' }
+  };
+
+  function renderSetupJourney(locationId) {
+    const userId = state.session?.user?.id;
+    const key = 'eden-connect-journey:' + userId + ':' + locationId;
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
+    const available = Object.keys(journeyChannels);
+    const plan = Array.isArray(saved?.plan) ? [...new Set(saved.plan.filter(channel => available.includes(channel)))] : [];
+    const next = plan.includes(saved?.next) ? saved.next : plan[0];
+    const trigger = byId('clinic-connect-next-action');
+    byId('clinic-connect-next').hidden = false;
+    byId('clinic-connect-next-title').textContent = 'Set up Eden';
+    byId('clinic-connect-next-detail').textContent = next
+      ? 'Continue with ' + journeyChannels[next].label + '.'
+      : 'Choose where you’d like Eden to help first.';
+    trigger.textContent = next ? 'Resume setup' : 'Start guided setup';
+    trigger.href = '#clinic-connect-next';
+    trigger.onclick = event => {
+      event.preventDefault();
+      openSetupJourney(trigger, key, plan, next);
+    };
+  }
+
+  function openSetupJourney(trigger, key, savedPlan, savedNext) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'clinic-journey';
+    dialog.setAttribute('aria-labelledby', 'clinic-journey-title');
+    const heading = document.createElement('h2');
+    heading.id = 'clinic-journey-title';
+    heading.tabIndex = -1;
+    const detail = document.createElement('p');
+    const options = document.createElement('div');
+    options.className = 'clinic-journey-options';
+    const nav = document.createElement('div');
+    nav.className = 'clinic-journey-nav';
+    dialog.append(heading, detail, options, nav);
+    let restoreFocus = true;
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (restoreFocus) trigger.focus({ preventScroll:true });
+    }, { once:true });
+    document.body.append(dialog);
+    dialog.showModal();
+
+    const available = Object.keys(journeyChannels);
+    function screen(title, description, back) {
+      heading.textContent = title;
+      detail.textContent = description;
+      options.replaceChildren();
+      nav.replaceChildren();
+      if (back) nav.append(channelButton('Back', back, true));
+      nav.append(channelButton('Close', () => dialog.close(), true));
+      heading.focus();
+    }
+
+    function choice(label, hint, action) {
+      const button = channelButton(label, action, true);
+      const description = document.createElement('small');
+      description.textContent = hint;
+      button.append(description);
+      options.append(button);
+    }
+
+    function chooseGoal() {
+      screen('Where should Eden help first?', 'You can add more channels whenever you’re ready.');
+      for (const channel of available) {
+        const { label, hint } = journeyChannels[channel];
+        choice(label, hint, () => showNext([channel], channel, chooseGoal));
+      }
+      choice('All three', 'Choose which one to set up first.', () => chooseChannel(available, chooseGoal));
+      choice('Not sure yet', 'Answer one question to find a starting point.', recommend);
+      if (askEden) nav.prepend(channelButton('Help me set it up', showHelp, true));
+    }
+
+    function showHelp() {
+      screen('Get help setting up Eden', 'Open Ask Eden and tell us which channels you want help with.', chooseGoal);
+      options.append(channelButton('Open Ask Eden', () => {
+        restoreFocus = false;
+        dialog.close();
+        askEden.open(trigger);
+      }));
+    }
+
+    function recommend() {
+      screen('Where do patients most often go unanswered?', 'Pick the one that happens most often.', chooseGoal);
+      choice('On our website', 'Visitors leave before they get an answer.',
+        () => showNext(['website_chat'], 'website_chat', recommend));
+      choice('On Facebook', 'Messages wait while the clinic is busy.',
+        () => showNext(['facebook_messenger'], 'facebook_messenger', recommend));
+      choice('On the phone', 'Calls go unanswered during appointments or after hours.',
+        () => showNext(['ai_phone'], 'ai_phone', recommend));
+    }
+
+    function chooseChannel(plan, back) {
+      screen('Which channel should we set up first?', 'Your other choices stay in your setup plan.', back);
+      for (const channel of plan) {
+        const { label, hint } = journeyChannels[channel];
+        choice(label, hint, () => showNext(plan, channel, () => chooseChannel(plan, back)));
+      }
+    }
+
+    function showNext(plan, channel, back) {
+      try { localStorage.setItem(key, JSON.stringify({ plan, next:channel })); } catch {}
+      renderConnectClinic();
+      const { label, hint, action } = journeyChannels[channel];
+      const step = channelSteps.find(item => item.channel === channel);
+      const bookingGuide = step.body.querySelector('.clinic-booking-guide');
+      screen(label, bookingGuide
+        ? 'Review your Page and calendar, then try a booking as a fictional patient.'
+        : hint, back);
+      if (plan.length > 1) {
+        const remaining = plan.filter(item => item !== channel).map(item => journeyChannels[item].label);
+        const queued = document.createElement('p');
+        queued.textContent = 'Also in your plan · ' + remaining.join(', ');
+        options.append(queued);
+      }
+      const go = channelButton(bookingGuide ? 'Open booking setup' : action, () => {
+        restoreFocus = false;
+        dialog.close();
+        step.link.click();
+        if (bookingGuide) {
+          const title = bookingGuide.querySelector('h3');
+          title.tabIndex = -1;
+          title.focus({ preventScroll:true });
+          bookingGuide.scrollIntoView({ block:'start' });
+        }
+      });
+      options.append(go);
+      if (plan.length > 1) nav.prepend(channelButton('Choose another channel', () => chooseChannel(plan, chooseGoal), true));
+    }
+
+    if (savedNext) showNext(savedPlan, savedNext, chooseGoal);
+    else chooseGoal();
   }
 
   function channelPresentation(channel, connection, includeWorkspaceDetails = true) {
