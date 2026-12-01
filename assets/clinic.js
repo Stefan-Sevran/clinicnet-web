@@ -2691,7 +2691,7 @@
     panel.className = 'clinic-time-finder';
     panel.dataset.scope = scopeKey;
     panel.innerHTML = `<summary>Find a time</summary>
-      <p>Eden-managed test slots · Philippine time</p>
+      <p data-time-source>Eden-managed test slots · Philippine time</p>
       <div class="clinic-time-finder-fields">
         <label>Date<input type="date"></label>
         <label>Time of day<select>
@@ -2850,7 +2850,9 @@
         const data = await request('/clinic/pilots/pearlsmile/calendar?' + new URLSearchParams({ locationId }), { cache: 'no-store' });
         if (!current()) return;
         slots = data.slots;
-        terms = { service:data.service, durationMinutes:data.durationMinutes };
+        terms = { service:data.service, durationMinutes:data.durationMinutes, source:data.source };
+        panel.querySelector('[data-time-source]').textContent = (data.source === 'eden' ? 'Eden Calendar' :
+          'Google test calendar') + ' · Philippine time';
         canBook = data.staffBookingAvailable === true;
         ready = true;
         showTimes();
@@ -3785,7 +3787,7 @@
       panel.hidden = false;
       statusLine.textContent = calendar
         ? 'Google Calendar verified · ' + calendar.name + (calendar.timeZone ? ' · ' + calendar.timeZone : '') +
-          '. Test bookings use the assigned test calendar.'
+          '. Active booking schedule is shown in Booking settings.'
         : 'Connect a Google Calendar to verify access.';
       const connect = channelButton(calendar ? 'Choose a different Google Calendar' : 'Connect Google Calendar', async button => {
         button.disabled = true;
@@ -3901,7 +3903,7 @@
         const booking = events.find(event => event.location_id === locationId &&
           event.channel === 'facebook_messenger' && event.kind === 'booking.updated' &&
           event.status === 'CONFIRMED' && event.details?.demo === true &&
-          event.details.calendarEventId && Number.isFinite(Date.parse(event.details.appointmentAt)) &&
+          (event.details.calendarEventId || event.details.nativeCalendar) && Number.isFinite(Date.parse(event.details.appointmentAt)) &&
           Date.parse(event.occurred_at) >= startedAt);
         if (!booking) {
           receipt.textContent = 'Waiting for a confirmed test booking. Reply Yes in Messenger, then check again.';
@@ -3910,7 +3912,8 @@
         const title = document.createElement('p');
         title.textContent = 'Test booking confirmed · ' + clock.format(new Date(booking.details.appointmentAt)) + ' (Philippine time)';
         const checks = document.createElement('ul');
-        for (const label of ['Google Calendar accepted the appointment', 'Booking recorded in Daily Action']) {
+        for (const label of [booking.details.nativeCalendar ? 'Appointment saved in Eden Calendar' :
+          'Google Calendar accepted the appointment', 'Booking recorded in Daily Action']) {
           const item = document.createElement('li');
           item.textContent = label;
           checks.append(item);
@@ -3982,6 +3985,42 @@
         availability.textContent = 'Couldn’t check Google Calendar. Reopen Booking settings to try again.';
       }
     }
+    const schedule = document.createElement('div');
+    schedule.hidden = true;
+    form.before(schedule);
+
+    function showSchedule(source) {
+      schedule.replaceChildren();
+      schedule.hidden = false;
+      const description = document.createElement('p');
+      description.textContent = source === 'eden' ? 'Active schedule · Eden Calendar. Use Daily Action to manage appointments and blocks.' :
+        'Active schedule · Assigned Google test calendar.';
+      schedule.append(description);
+      if (source === 'eden') return;
+      const prompt = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = 'Use Eden Calendar instead';
+      const note = document.createElement('p');
+      note.textContent = 'This switches this staging location to Eden Calendar for staff, Messenger, and website bookings. Existing Google bookings won’t move over. Add any appointments and blocks you want Eden to respect before switching. This pilot switches in one direction.';
+      const activate = channelButton('Confirm switch to Eden Calendar', async button => {
+        button.disabled = true;
+        try {
+          await request('/clinic/pilots/calendar/use-eden', {
+            method:'POST', body:JSON.stringify({ locationId, acknowledgeExistingBookings:true })
+          });
+          showCalendar('Eden Calendar');
+          showSchedule('eden');
+          await previewTimes();
+        } catch (error) {
+          feedback.textContent = error.status === 409
+            ? 'A Google reservation still needs to finish. Check the pending booking before switching.'
+            : 'Couldn’t switch schedules. Try again.';
+        } finally { button.disabled = false; }
+      }, true);
+      prompt.append(title, note, activate);
+      schedule.append(prompt);
+    }
+
     let loaded = false;
     let loading = false;
     panel.addEventListener('toggle', async () => {
@@ -3993,8 +4032,9 @@
       }
       feedback.textContent = 'Loading booking settings…';
       try {
-        const { rules, calendarName } = await request('/clinic/pilots/calendar/settings?' + query);
+        const { rules, calendarName, source, canChooseEden } = await request('/clinic/pilots/calendar/settings?' + query);
         showCalendar(calendarName);
+        if (canChooseEden) showSchedule(source);
         for (const [name,value] of Object.entries(rules)) {
           if (name === 'weekdays') {
             for (const input of form.querySelectorAll('[name="weekdays"]')) input.checked = value.includes(Number(input.value));
