@@ -2431,41 +2431,149 @@
     const timeZone = clinicTimeZone(locationId);
     const dateLabel = new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: 'full' });
     const timeLabel = new Intl.DateTimeFormat(undefined, { timeZone, timeStyle: 'short' });
-    const today = dateLabel.format(new Date());
-    const appointments = [];
-    for (const event of dailyEvents) {
-      if (event.details?.demo === true) continue;
-      const latest = state.followups.get(event.event_key);
-      const date = Date.parse(latest?.appointment_at);
-      if (latest?.action === 'booked' && Number.isFinite(date) && dateLabel.format(date) === today) {
-        appointments.push({ event, date });
-      }
-    }
-    appointments.sort((a, b) => a.date - b.date);
-    byId('clinic-today-count').textContent = String(appointments.length);
-    byId('clinic-home-appointments').textContent = appointments.length + (appointments.length===1 ? ' appointment today' : ' appointments today');
-    byId('clinic-today-date').textContent = today;
+    const now = Date.now();
+    const today = dateLabel.format(now);
     const list = byId('clinic-today');
-    if (appointments.length) {
-      list.replaceChildren();
-      for (const { event, date } of appointments) {
-        const row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'clinic-event clinic-secondary clinic-today-booking';
-        const title = document.createElement('strong');
-        const name = patientName(event.details);
-        const service = event.details?.service;
-        title.textContent = name || service || event.summary || 'Appointment';
-        const time = document.createElement('small');
-        time.textContent = [timeLabel.format(date), name && service, bookingSourceLabels[event.channel] || event.channel]
-          .filter(Boolean).join(' · ');
-        row.append(title, time);
-        row.addEventListener('click', () => openBookedActivity(event.event_key));
-        list.append(row);
-      }
-    } else {
-      empty(list, 'No confirmed appointments today in recent activity.');
+    const scope = byId('clinic-today-date');
+    scope.textContent = today + ' · Appointments recorded in Eden';
+    const calendarTest = window.edenClinicPreview && messengerSetups.some(setup =>
+      setup.locationId === locationId && setup.accountId === byId('clinic-account').value && setup.calendarTest);
+    renderDailyTimeFinder(scope, calendarTest ? locationId : null);
+
+    const appointments = dailyEvents.flatMap(event => {
+      const latest = state.followups.get(event.event_key);
+      const test = event.details?.demo === true;
+      const calendarBooking = event.kind === 'booking.updated' && event.status === 'CONFIRMED' &&
+        event.details?.calendarEventId;
+      if (test && !(calendarTest && calendarBooking)) return [];
+      if (event.kind === 'booking.cancelled' || latest?.recorded_action === 'cancelled' || latest?.action === 'cancelled') return [];
+      const date = Date.parse(latest?.action === 'booked' ? latest.appointment_at :
+        calendarBooking ? event.details.appointmentAt : '');
+      return Number.isFinite(date) && dateLabel.format(date) === today ? [{ event, date, test }] : [];
+    }).sort((a, b) => a.date - b.date);
+
+    const liveCount = appointments.filter(item => !item.test).length;
+    byId('clinic-today-count').textContent = String(liveCount);
+    byId('clinic-home-appointments').textContent = liveCount + (liveCount === 1 ? ' appointment today' : ' appointments today');
+    if (!appointments.length) {
+      empty(list, 'No confirmed appointments recorded in Eden for today.');
+      return;
     }
+    const next = appointments.find(item => !item.test && item.date >= now) ||
+      (calendarTest && appointments.find(item => item.test && item.date >= now));
+    list.replaceChildren();
+    for (const item of appointments) {
+      const { event, date, test } = item;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'clinic-event clinic-secondary clinic-today-booking';
+      if (item === next) row.dataset.next = 'true';
+      const title = document.createElement('strong');
+      const name = patientName(event.details);
+      const service = event.details?.service;
+      title.textContent = name || service || event.summary || 'Appointment';
+      const time = document.createElement('small');
+      time.textContent = [item === next && 'Next appointment', timeLabel.format(date),
+        name && service, test ? 'Test appointment' : bookingSourceLabels[event.channel] || event.channel]
+        .filter(Boolean).join(' · ');
+      row.append(time, title);
+      row.addEventListener('click', () => openBookedActivity(event.event_key, false, test ? 'all' : 'booked'));
+      list.append(row);
+    }
+  }
+
+  function renderDailyTimeFinder(scope, locationId) {
+    const existing = scope.parentElement.querySelector('.clinic-time-finder');
+    const scopeKey = [state.session?.user?.id, byId('clinic-account').value, locationId].join(':');
+    if (locationId && existing?.dataset.scope === scopeKey) return;
+    existing?.remove();
+    if (!locationId) return;
+
+    const panel = document.createElement('details');
+    panel.className = 'clinic-time-finder';
+    panel.dataset.scope = scopeKey;
+    panel.innerHTML = `<summary>Find a time</summary>
+      <p>Eden-managed test slots · Philippine time</p>
+      <div class="clinic-time-finder-fields">
+        <label>Date<input type="date"></label>
+        <label>Time of day<select>
+          <option value="">Any time</option><option value="morning">Morning (before noon)</option>
+          <option value="afternoon">Afternoon (noon onward)</option>
+        </select></label>
+        <button type="button" class="clinic-secondary">Refresh times</button>
+      </div>
+      <p role="status"></p><div data-time-options></div>`;
+    const date = panel.querySelector('input');
+    const period = panel.querySelector('select');
+    const refresh = panel.querySelector('button');
+    const status = panel.querySelector('[role="status"]');
+    const results = panel.querySelector('[data-time-options]');
+    const timeZone = 'Asia/Manila';
+    const dateKey = new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short' });
+    const hour = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' });
+    const clock = new Intl.DateTimeFormat(undefined, {
+      timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+    });
+    let slots = [];
+    let service = '';
+    let busy = false;
+    let ready = false;
+
+    function showTimes() {
+      if (!ready) return;
+      const times = slots.filter(slot => Date.parse(slot) > Date.now() &&
+        (!date.value || dateKey.format(new Date(slot)) === date.value) &&
+        (!period.value || (Number(hour.format(new Date(slot))) < 12) === (period.value === 'morning')));
+      status.textContent = times.length ? service + ' · ' + times.length + (times.length === 1 ? ' opening' : ' openings') :
+        'No available times match these filters in the next seven days.';
+      function list(items) {
+        const element = document.createElement('ul');
+        for (const slot of items) {
+          const row = document.createElement('li');
+          row.textContent = clock.format(new Date(slot));
+          element.append(row);
+        }
+        return element;
+      }
+      results.replaceChildren();
+      if (times.length) results.append(list(times.slice(0, 3)));
+      if (times.length > 3) {
+        const more = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Show ' + (times.length - 3) + ' more times';
+        more.append(summary, list(times.slice(3)));
+        results.append(more);
+      }
+    }
+
+    async function loadTimes() {
+      if (busy) return;
+      refresh.disabled = busy = true;
+      ready = false;
+      results.replaceChildren();
+      status.textContent = 'Checking available times…';
+      const today = dateKey.format(Date.now());
+      const lastDay = dateKey.format(Date.now() + 6 * 86400000);
+      date.min = today;
+      date.max = lastDay;
+      if (date.value && (date.value < today || date.value > lastDay)) date.value = '';
+      try {
+        const data = await request('/clinic/pilots/pearlsmile/calendar?' + new URLSearchParams({ locationId }), { cache: 'no-store' });
+        if (!panel.isConnected || byId('clinic-location').value !== locationId) return;
+        slots = data.slots;
+        service = data.service + ' · ' + data.durationMinutes + ' minutes';
+        ready = true;
+        showTimes();
+      } catch (error) {
+        if (panel.isConnected) status.textContent = 'Couldn’t check available times. Use Refresh times to try again.';
+      } finally { refresh.disabled = busy = false; }
+    }
+
+    date.addEventListener('change', showTimes);
+    period.addEventListener('change', showTimes);
+    refresh.addEventListener('click', loadTimes);
+    panel.addEventListener('toggle', () => { if (panel.open) void loadTimes(); });
+    scope.after(panel);
   }
 
   function clinicDateTimeValue(instant, timeZone) {
