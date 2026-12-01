@@ -1524,12 +1524,18 @@
     byId('clinic-connect-progress').textContent = connected + ' of ' + channelSteps.length + ' connected';
 
     const priority = ['action_required','disconnected','facts','verifying','unconfigured'];
-    const next = canManageClinic && priority.map(status=>
+    const messenger = channelSteps.find(step => step.channel === 'facebook_messenger');
+    const messengerConnection = state.connections.find(item => item.channel === 'facebook_messenger');
+    const { messengerSetup, guided } = channelPresentation('facebook_messenger', messengerConnection);
+    const bookingGuide = canManageClinic && messengerSetup?.calendarTest && !guided && messenger;
+    const next = bookingGuide || canManageClinic && priority.map(status=>
       channelSteps.find(step=>step.link.dataset.connectionStatus===status)).find(Boolean);
     byId('clinic-connect-next').hidden = !next;
     if (!next) return;
-    const [label, detail] = connectClinicAction(next.channel,next.link.dataset.connectionStatus);
-    byId('clinic-connect-next-title').textContent = setupChannelLabels[next.channel];
+    const [label, detail] = bookingGuide
+      ? ['Open booking setup', 'Review your calendar and try a fictional appointment.']
+      : connectClinicAction(next.channel,next.link.dataset.connectionStatus);
+    byId('clinic-connect-next-title').textContent = bookingGuide ? 'Automatic booking' : setupChannelLabels[next.channel];
     byId('clinic-connect-next-detail').textContent = detail;
     const action = byId('clinic-connect-next-action');
     action.textContent = label;
@@ -1776,7 +1782,8 @@
           row.append(channelButton(actionLabel,
             button=>verifying?checkMessenger(button,messengerSetup):startMessenger(button,messengerSetup),true));
         }
-        if ((verifying || (connected && messengerSetup.calendarTest)) && messengerSetup.pageUrl) {
+        if ((verifying || (connected && messengerSetup.calendarTest)) && messengerSetup.pageUrl &&
+            !(messengerSetup.calendarTest && canManageClinic)) {
           const testLink = document.createElement('a');
           testLink.href = messengerSetup.pageUrl;
           testLink.target = '_blank';
@@ -1798,15 +1805,7 @@
       const hadFocus = body.contains(document.activeElement);
       body.replaceChildren(row);
       if (channel === 'facebook_messenger' && messengerSetup?.calendarTest && canManageClinic) {
-        const testUrl = new URL('/pearlsmile-cebu/', location.origin);
-        testUrl.search = new URLSearchParams({ 'calendar-pilot': '1', locationId: messengerSetup.locationId });
-        testUrl.hash = 'pearlsmile-reception-chat-2026';
-        const websiteTest = document.createElement('a');
-        websiteTest.href = testUrl.href;
-        websiteTest.target = '_blank';
-        websiteTest.rel = 'noopener noreferrer';
-        websiteTest.textContent = 'Open website booking test';
-        body.append(bookingSettingsPanel(messengerSetup.locationId), websiteTest);
+        body.append(bookingSetup(messengerSetup, connected || connection?.status === 'verifying'));
       }
       if (hadFocus) heading.focus({preventScroll:true});
     }
@@ -3202,11 +3201,97 @@
     finally { button.disabled = false; }
   }
 
-  function bookingSettingsPanel(locationId) {
+  function bookingSetup({ accountId, locationId, clinicName, pageUrl }, facebookApproved) {
+    const guide = document.createElement('section');
+    guide.className = 'clinic-booking-guide';
+    guide.innerHTML = `<h3>Set up automatic booking</h3>
+      <p>Try a fictional appointment before using this setup with patients.</p>
+      <ol class="clinic-booking-steps">
+        <li><h4>Review your Page and calendar</h4><p data-booking-page></p><p data-booking-calendar></p></li>
+        <li><h4>Decide what Eden can book</h4><div data-booking-settings></div></li>
+        <li><h4>Try a booking in Messenger</h4><p data-booking-instructions></p>
+          <div class="clinic-appointment-actions" data-booking-actions></div>
+          <div role="status" data-booking-result></div>
+        </li>
+      </ol>`;
+    const field = name => guide.querySelector('[data-booking-' + name + ']');
+    const calendarLabel = field('calendar');
+    const actions = field('actions');
+    const receipt = field('result');
+    const query = new URLSearchParams({ accountId, locationId });
+    const testKey = 'eden-booking-test:' + accountId + ':' + locationId;
+    const clock = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila'
+    });
+    field('page').textContent = (clinicName || 'Your Facebook Page') +
+      (facebookApproved ? ' · Facebook access approved' : ' · Connect Facebook above');
+    calendarLabel.textContent = 'Open Booking settings to see the assigned test calendar and preview its availability.';
+    field('settings').append(bookingSettingsPanel(locationId, name => {
+      calendarLabel.textContent = name + ' · Philippine time';
+    }, clock));
+    if (!facebookApproved || !pageUrl) {
+      field('instructions').textContent = 'Approve Facebook access to start this test.';
+      return guide;
+    }
+    field('instructions').textContent = 'Open Messenger and send “Start a new test booking”. Choose a day and time, then reply Yes when Eden asks you to confirm.';
+    const open = document.createElement('a');
+    open.href = pageUrl;
+    open.target = '_blank';
+    open.rel = 'noopener noreferrer';
+    open.textContent = 'Open Messenger test';
+    let startedAt = Number(sessionStorage.getItem(testKey));
+    open.addEventListener('click', () => {
+      startedAt = Date.now();
+      sessionStorage.setItem(testKey, String(startedAt));
+      receipt.textContent = 'After Messenger confirms, come back and click Check test booking.';
+    });
+    const check = channelButton('Check test booking', async button => {
+      if (!startedAt) {
+        receipt.textContent = 'Use Open Messenger test to start a new test first.';
+        return;
+      }
+      button.disabled = true;
+      receipt.textContent = 'Checking for your test booking…';
+      try {
+        const events = await request('/clinic/inbox?' + query + '&limit=100', { cache: 'no-store' });
+        const booking = events.find(event => event.location_id === locationId &&
+          event.channel === 'facebook_messenger' && event.kind === 'booking.updated' &&
+          event.status === 'CONFIRMED' && event.details?.demo === true &&
+          event.details.calendarEventId && Number.isFinite(Date.parse(event.details.appointmentAt)) &&
+          Date.parse(event.occurred_at) >= startedAt);
+        if (!booking) {
+          receipt.textContent = 'Waiting for a confirmed test booking. Reply Yes in Messenger, then check again.';
+          return;
+        }
+        const title = document.createElement('p');
+        title.textContent = 'Test booking confirmed · ' + clock.format(new Date(booking.details.appointmentAt)) + ' (Philippine time)';
+        const checks = document.createElement('ul');
+        for (const label of ['Google Calendar accepted the appointment', 'Booking recorded in Daily Action']) {
+          const item = document.createElement('li');
+          item.textContent = label;
+          checks.append(item);
+        }
+        const daily = channelButton('Open booked appointments', () => openInboxFilter('booked'), true);
+        receipt.replaceChildren(title, checks, daily);
+      } catch (error) { receipt.textContent = error.message; }
+      finally { button.disabled = false; }
+    }, true);
+    const testUrl = new URL('/pearlsmile-cebu/', location.origin);
+    testUrl.search = new URLSearchParams({ 'calendar-pilot': '1', locationId });
+    testUrl.hash = 'pearlsmile-reception-chat-2026';
+    const websiteTest = document.createElement('a');
+    websiteTest.href = testUrl.href;
+    websiteTest.target = '_blank';
+    websiteTest.rel = 'noopener noreferrer';
+    websiteTest.textContent = 'Open website booking test';
+    actions.append(open, check, websiteTest);
+    return guide;
+  }
+
+  function bookingSettingsPanel(locationId, showCalendar, clock) {
     const panel = document.createElement('details');
     panel.className = 'clinic-booking-settings';
     panel.innerHTML = `<summary>Booking settings</summary>
-      <p class="clinic-booking-calendar"></p>
       <form class="clinic-form">
         <fieldset disabled>
           <label>Service<input name="service" maxlength="80" required></label>
@@ -3225,27 +3310,56 @@
           <button type="submit">Save booking settings</button>
         </fieldset>
         <p role="status"></p>
-      </form>`;
+      </form>
+      <div class="clinic-booking-availability" role="status"></div>`;
     const form = panel.querySelector('form');
     const fields = form.querySelector('fieldset');
     const feedback = form.querySelector('[role="status"]');
+    const availability = panel.querySelector('.clinic-booking-availability');
+    const query = new URLSearchParams({ locationId });
+    async function previewTimes() {
+      availability.textContent = 'Checking the next available times…';
+      try {
+        const { slots } = await request('/clinic/pilots/pearlsmile/calendar?' + query);
+        if (!slots.length) {
+          availability.textContent = 'No bookable times in the next seven days. Review your booking settings and calendar.';
+          return;
+        }
+        const label = document.createElement('p');
+        label.textContent = 'Next available times · Philippine time';
+        const list = document.createElement('ul');
+        for (const slot of slots.slice(0, 3)) {
+          const time = document.createElement('li');
+          time.textContent = clock.format(new Date(slot));
+          list.append(time);
+        }
+        availability.replaceChildren(label, list);
+      } catch {
+        availability.textContent = 'Couldn’t check Google Calendar. Reopen Booking settings to try again.';
+      }
+    }
     let loaded = false;
     let loading = false;
     panel.addEventListener('toggle', async () => {
-      if (!panel.open || loaded || loading) return;
+      if (!panel.open || loading || (fields.disabled && loaded)) return;
       loading = true;
+      if (loaded) {
+        try { await previewTimes(); } finally { loading = false; }
+        return;
+      }
       feedback.textContent = 'Loading booking settings…';
       try {
-        const { rules, calendarName } = await request('/clinic/pilots/calendar/settings?' + new URLSearchParams({ locationId }));
-        panel.querySelector('.clinic-booking-calendar').textContent = calendarName + ' · Philippine time';
+        const { rules, calendarName } = await request('/clinic/pilots/calendar/settings?' + query);
+        showCalendar(calendarName);
         for (const [name,value] of Object.entries(rules)) {
           if (name === 'weekdays') {
             for (const input of form.querySelectorAll('[name="weekdays"]')) input.checked = value.includes(Number(input.value));
           } else if (form.elements[name]) form.elements[name].value = value;
         }
-        fields.disabled = false;
         loaded = true;
         feedback.textContent = '';
+        await previewTimes();
+        fields.disabled = false;
       } catch (error) { feedback.textContent = error.message; }
       finally { loading = false; }
     });
@@ -3261,6 +3375,7 @@
       try {
         await request('/clinic/pilots/calendar/settings', { method: 'PUT', body: JSON.stringify({ locationId, rules }) });
         feedback.textContent = 'Booking settings saved.';
+        await previewTimes();
       } catch (error) { feedback.textContent = error.message; }
       finally { fields.disabled = false; }
     });
