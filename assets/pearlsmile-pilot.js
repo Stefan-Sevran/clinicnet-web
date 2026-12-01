@@ -342,11 +342,11 @@
       openReply();
       status.textContent = 'Checking the test calendar…';
       try {
-        const { slots, service, durationMinutes } = await calendarRequest(undefined, date);
+        const { slots, service, durationMinutes, source } = await calendarRequest(undefined, date);
         if (date && slots.some(start => cebuTime(Date.parse(start)).toISOString().slice(0, 10) !== date)) {
           throw Error('I could not check that day. Try again or show all consultation times.');
         }
-        calendarTerms = service && durationMinutes ? { service, durationMinutes } : undefined;
+        calendarTerms = service && durationMinutes ? { service, durationMinutes, source } : undefined;
         const requested = date && time !== undefined && slots.find(start => {
           const local = cebuTime(Date.parse(start));
           return local.getUTCHours() * 60 + local.getUTCMinutes() === time;
@@ -497,8 +497,8 @@
         const { date: saidDate } = requestedDay(lastTranscript);
         if (item.name === 'list_consultation_times') {
           const date = saidDate || args.date || undefined;
-          const { slots, service, durationMinutes } = await calendarRequest(undefined, date);
-          calendarTerms = service && durationMinutes ? { service, durationMinutes } : undefined;
+          const { slots, service, durationMinutes, source } = await calendarRequest(undefined, date);
+          calendarTerms = service && durationMinutes ? { service, durationMinutes, source } : undefined;
           if (call !== current || working || selectedTime) return { error: 'The calendar request was interrupted.' };
           const nextDay = !date && slots.length > 1
             ? slots.find(start => dayKey(cebuTime(Date.parse(start))) !== dayKey(cebuTime(Date.parse(slots[0]))))
