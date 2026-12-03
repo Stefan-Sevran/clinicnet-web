@@ -1,28 +1,66 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, lstatSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 
 const [revision, folder, mode] = process.argv.slice(2);
 if (!/^[a-f0-9]{40}$/.test(revision || '') || !folder || (mode && mode !== '--check')) {
-  throw Error('Pass the staging Git revision, your current preview bundle folder, and optionally --check.');
+  throw Error('Pass a staging Git revision and a preview folder (or auto), optionally followed by --check.');
 }
-const source = resolve(folder);
-const oldVersion = '/assets/clinic.js?v=messenger-self-service-0fc904924d79';
+
 const page = 'clinic/index.html';
 const asset = 'assets/clinic.js';
-const html = readFileSync(join(source, page), 'utf8');
-const worker = readFileSync(join(source, '_worker.js'), 'utf8');
 const stagingHost = 'eden-webhook-staging.onrender.com';
 const sha = data => createHash('sha256').update(data).digest('hex');
-const original = '003907c1b802bebfb022b278f79c9dd391eb272bf30a71eb88b16a851b0fbc79';
-const download = url => execFileSync('curl', ['-fsSL', '--max-time', '45', url]);
+const knownBundles = new Map([
+  ['messenger-self-service-0fc904924d79', '003907c1b802bebfb022b278f79c9dd391eb272bf30a71eb88b16a851b0fbc79'],
+  ['booking-settings-6c887e820cb9', '2cf9fcfc82517ba35d60bedab659b830ec2435566dedc08dbe9b3b3b91e21c33']
+]);
 const livePreview = 'https://codex-ask-eden-preview.clinicnet-web.pages.dev';
-if (!worker.includes('env.ASSETS.fetch') || ![worker, html].some(file => file.includes(stagingHost)) ||
-    !html.includes(oldVersion) || sha(readFileSync(join(source, asset))) !== original ||
-    sha(download(livePreview + oldVersion)) !== original) {
-  throw Error('Use the current Messenger self-service preview bundle with its staging Worker and clinic asset.');
+const persistentRoot = join(homedir(), 'eden-staging-bundles');
+const versionPattern = /\/assets\/clinic\.js\?v=([^"\s]+)/g;
+const download = url => execFileSync('curl', ['-fsSL', '--max-time', '45', url]);
+
+function identifyBundle(source) {
+  try {
+    const html = readFileSync(join(source, page), 'utf8');
+    const worker = readFileSync(join(source, '_worker.js'), 'utf8');
+    const versions = [...html.matchAll(versionPattern)];
+    const digest = versions.length === 1 && knownBundles.get(versions[0][1]);
+    if (digest && sha(readFileSync(join(source, asset))) === digest &&
+        worker.includes('env.ASSETS.fetch') && html.includes(stagingHost)) {
+      return source;
+    }
+  } catch (error) {
+    if (!['ENOENT', 'ENOTDIR', 'EACCES'].includes(error.code)) throw error;
+  }
+  return null;
+}
+
+function findBundle() {
+  if (folder !== 'auto') return identifyBundle(resolve(folder));
+  for (const root of new Set([resolve(tmpdir()), '/tmp', persistentRoot])) {
+    if (!existsSync(root)) continue;
+    const candidates = readdirSync(root, { withFileTypes: true });
+    for (const entry of candidates) {
+      if (entry.isDirectory() && /^eden-(messenger|booking)-preview\./.test(entry.name)) {
+        const candidate = identifyBundle(join(root, entry.name));
+        if (candidate) return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+const source = findBundle();
+if (!source) throw Error('No verified Messenger or booking staging bundle was found.');
+console.log('Using existing staging bundle at ' + source);
+const liveHtml = download(livePreview + '/clinic/').toString('utf8');
+const liveVersions = [...liveHtml.matchAll(versionPattern)];
+const liveDigest = liveVersions.length === 1 && knownBundles.get(liveVersions[0][1]);
+if (!liveDigest || sha(download(livePreview + liveVersions[0][0])) !== liveDigest) {
+  throw Error('The live staging preview has changed. Check the current deployment before replacing it.');
 }
 
 const downloadFromRevision = path =>
@@ -37,20 +75,22 @@ function guideBounds(markup) {
   return [start, end];
 }
 const [sourceStart, sourceEnd] = guideBounds(sourcePage);
-const [liveStart, liveEnd] = guideBounds(html);
+const [liveStart, liveEnd] = guideBounds(liveHtml);
 const guide = sourcePage.slice(sourceStart, sourceEnd);
 if (!guide.includes('id="clinic-messenger-launch-step"')) {
   throw Error('The supplied revision is missing the guided Messenger setup.');
 }
-const result = (html.slice(0, liveStart) + guide + html.slice(liveEnd))
-  .replace(oldVersion, '/assets/clinic.js?v=messenger-guided-steps-' + revision.slice(0, 12));
+const result = (liveHtml.slice(0, liveStart) + guide + liveHtml.slice(liveEnd))
+  .replace(liveVersions[0][0], '/assets/clinic.js?v=messenger-guided-steps-' + revision.slice(0, 12));
 
-const stage = mkdtempSync(join(tmpdir(), 'eden-messenger-preview.'));
+const outputRoot = mode === '--check' ? tmpdir() : persistentRoot;
+mkdirSync(outputRoot, { recursive: true });
+const stage = mkdtempSync(join(outputRoot, 'eden-messenger-preview.'));
 cpSync(source, stage, {
   recursive: true,
   filter(path) {
     const name = basename(path);
-    return path === source || (!name.startsWith('.') && !['backups', 'node_modules'].includes(name) &&
+    return path === source || (!name.startsWith('.') && !['backups', 'node_modules', 'eden-staging-bundles'].includes(name) &&
       !/\.(?:zip|bak|log|pem|key)$/i.test(name) && !lstatSync(path).isSymbolicLink());
   }
 });
