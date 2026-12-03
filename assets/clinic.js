@@ -265,9 +265,11 @@
         throw error;
       }
       if (response.status === 403) throw Error('This account does not permit that action.');
-      if (path === '/clinic/messenger/choose-page' || path === '/clinic/messenger/activate') {
+      if (['/clinic/messenger/choose-page', '/clinic/messenger/activate', '/clinic/messenger/test', '/clinic/messenger/facts'].includes(path)) {
         const result = await response.json().catch(() => ({}));
-        throw Error(result.message || 'Messenger setup could not continue. Try again.');
+        throw Object.assign(Error(result.message || (path === '/clinic/messenger/test' && response.status === 409
+          ? 'Check your Page connection and saved clinic details before trying again.'
+          : 'Messenger setup could not continue. Try again.')), { status: response.status });
       }
       if (path === '/clinic/messenger/finish' && response.status === 422) {
         throw Error('Eden couldn’t connect a Page. Try again with the Facebook profile that manages it. If Facebook offers previous settings, choose Edit settings and add your clinic’s Page. Keep any Pages you already use selected.');
@@ -406,11 +408,28 @@
       ownerSetup.locationId === setup.locationId ? ownerSetup : null;
   }
 
+  function suggestedMessengerCurrency(address = '') {
+    if (/\b(Philippines|Cebu|Manila|Quezon City|Davao|Iloilo)\b/i.test(address)) return 'PHP';
+    if (/\b(Thailand|Bangkok|Pattaya|Chiang Mai|Phuket)\b/i.test(address)) return 'THB';
+    return '';
+  }
+
   function fillMessengerFacts(facts) {
     for (const field of factsForm.querySelectorAll('[name]')) {
       field.value = facts?.[field.name] || (field.name === 'bookingMode' ? 'request' : '');
     }
+    delete factsForm.elements.currency.dataset.chosen;
+    factsForm.elements.currency.value = facts?.currency ?? suggestedMessengerCurrency(facts?.address);
+    byId('clinic-messenger-extra-details').open = Boolean(facts?.additionalDetails);
   }
+
+  factsForm.elements.address.addEventListener('change', () => {
+    const { address, currency } = factsForm.elements;
+    if (!currency.value && currency.dataset.chosen !== 'true') currency.value = suggestedMessengerCurrency(address.value);
+  });
+  factsForm.elements.currency.addEventListener('change', event => {
+    event.currentTarget.dataset.chosen = 'true';
+  });
 
   function messengerGuideStatus(message = '', kind = 'info') {
     const note = byId('clinic-messenger-guide-status');
@@ -504,7 +523,11 @@
     const selfService = Boolean(setup.selfService);
     const connected = selfService ? setup.selfServiceStatus === 'connected' : connection?.status === 'connected';
     const authorized = selfService ? setup.webhookVerified : connected || connection?.status === 'verifying';
-    byId('clinic-messenger-title').textContent = connected ? 'Manage Messenger' : 'Set up Messenger';
+    guide.dataset.guided = String(selfService && !connected);
+    const guideTitle = byId('clinic-messenger-title');
+    guideTitle.textContent = selfService && !connected ? 'Messenger setup' : connected ? 'Manage Messenger' : 'Set up Messenger';
+    guideTitle.classList.toggle('sr-only', selfService && !connected);
+    show('clinic-messenger-connected-status', selfService && authorized && !connected);
     const ready = authorized && factsReady;
     const steps = messengerSteps;
     const activeStep = selfService ? messengerOnboardingStep(setup) : 0;
@@ -525,6 +548,9 @@
     }
     steps[0].querySelector('h3').textContent = selfService ? 'Confirm your clinic details' : 'Confirm clinic facts';
     steps[2].querySelector('h3').textContent = selfService ? 'Try a test booking' : 'Test your Messenger reply';
+    renderMessengerPageChoice(setup);
+    const choosingPage = selfService && activeStep === 1 && !byId('clinic-messenger-page-choice').hidden;
+    steps[1].querySelector('h3').hidden = choosingPage;
     show('clinic-messenger-launch-step', activeStep === 4);
     show('clinic-messenger-activate', activeStep === 4);
     byId('clinic-messenger-page').textContent = activeStep
@@ -532,7 +558,6 @@
       : selfService && connected ? 'Patient replies are on · ' + setup.clinicName
       : 'Facebook Page · ' + setup.clinicName;
     byId('clinic-messenger-facts-save').textContent = activeStep === 2 ? 'Save and continue' : 'Confirm clinic facts';
-    renderMessengerPageChoice(setup);
     for (const [step, label, done] of [
       [steps[0], factsReady ? 'Saved' : 'Required', factsReady],
       [steps[1], authorized ? 'Authorized' : factsReady ? 'Ready to authorize' : 'After clinic facts', authorized],
@@ -578,7 +603,8 @@
       ? 'Your Facebook Page is connected.'
       : byId('clinic-messenger-page-choice').hidden
         ? 'Use the Facebook profile that manages your clinic’s Page.'
-        : 'Choose the Page you want to connect to this location.';
+        : '';
+    show('clinic-messenger-connect-help', !choosingPage);
     const connectOptions = byId('clinic-messenger-connect-options');
     const connectState = (selfService || factsReady) ? (authorized ? 'authorized' : 'ready') : 'waiting';
     const connectOptionsState = selfService ? 'self-service-' + connectState : connectState;
@@ -618,7 +644,7 @@
       setup.clinicName + ' and press Send. Then return here. Posts and comments on Facebook are public.';
     else if (opened) instruction = 'We’ll look for Eden’s reply after you send the test message in the clinic’s private Messenger chat.';
     else if (ready) instruction = expired ? 'This test message expired. Create a new one to continue.' :
-      selfService ? 'Page connected. Try a private booking request in Messenger.' :
+      selfService ? 'Send a private test request to check Eden’s reply.' :
         'Send a private message to check that Eden replies and brings the inquiry here.';
     if (help.textContent !== instruction) help.textContent = instruction;
     byId('clinic-messenger-test-instructions').hidden = !canSend;
@@ -747,7 +773,10 @@
       renderMessengerGuide();
       byId('clinic-messenger-connect').focus();
     }, true);
-    form.replaceChildren(label, submit, back);
+    const actions = document.createElement('div');
+    actions.className = 'clinic-messenger-actions';
+    actions.append(submit, back);
+    form.replaceChildren(label, actions);
     form.onsubmit = async event => {
       event.preventDefault();
       if (form.hidden || submit.disabled) return;
@@ -765,9 +794,6 @@
         if (isCurrent()) {
           focusSetupChannel({ accountId, locationId, channel:'facebook_messenger' });
           const current = selectedMessengerGuide();
-          if (current && messengerOnboardingStep(current) === 2) {
-            messengerGuideStatus('Page connected. Confirm your clinic details to continue.', 'success');
-          }
           focusMessengerNextAction(current);
         }
       } catch (error) {
@@ -801,18 +827,39 @@
 
   byId('clinic-messenger-activate').addEventListener('click', event => activateMessengerReplies(event.currentTarget));
 
+  async function retryMessengerTest(prepare, current) {
+    try {
+      return await prepare();
+    } catch (error) {
+      if (!current()) return;
+      if (!isTemporaryWorkspaceError(error)) throw error;
+      // This request only prepares a signed test message. It does not send messages or create bookings.
+      await new Promise(resolve => setTimeout(resolve, 800));
+      if (current()) return prepare();
+    }
+  }
+
   async function startSetupTest(event) {
     const setup = selectedMessengerGuide();
     if (!setup || (setup.selfService && !hasMessengerFacts(setup.facts))) return;
     const button = event.currentTarget;
+    const { accountId, locationId } = setup;
+    const userId = state.session?.user?.id;
+    const current = () => {
+      const selected = selectedMessengerGuide();
+      return state.session?.user?.id === userId &&
+        selected?.accountId === accountId && selected?.locationId === locationId;
+    };
+    const buttonLabel = button.textContent;
     button.disabled = true;
+    button.textContent = 'Preparing test…';
     messengerGuideStatus();
     try {
-      const { accountId, locationId } = setup;
-      const test = await request('/clinic/messenger/test', {
-        method: 'POST', body: JSON.stringify({ accountId, locationId })
-      });
-      if (selectedMessengerGuide()?.locationId !== locationId) return;
+      const test = await retryMessengerTest(() => request('/clinic/messenger/test', {
+        method: 'POST', body: JSON.stringify({ accountId, locationId }),
+        ...(typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(18000) } : {})
+      }), current);
+      if (!current() || !test) return;
       setupTest = test;
       byId('clinic-messenger-test-recovery').open = false;
       byId('clinic-messenger-test-instructions').open = false;
@@ -824,8 +871,17 @@
         byId('clinic-messenger-copy-test').focus();
       } else chat.focus();
     } catch (error) {
-      if (selectedMessengerGuide()?.locationId === setup.locationId) messengerGuideStatus(error.message, 'error');
-    } finally { button.disabled = false; }
+      if (current()) {
+        messengerGuideStatus(isTemporaryWorkspaceError(error)
+          ? 'Couldn’t reach Eden to prepare the test.' : error.message, 'error');
+        button.textContent = 'Retry test booking';
+        button.disabled = false;
+        button.focus();
+      }
+    } finally {
+      button.disabled = false;
+      if (button.textContent === 'Preparing test…') button.textContent = buttonLabel;
+    }
   }
   byId('clinic-messenger-start-test').addEventListener('click', startSetupTest);
   byId('clinic-messenger-restart-test').addEventListener('click', startSetupTest);
@@ -935,6 +991,19 @@
 
   function createChannelSteps() {
     const list = byId('clinic-channels');
+    let activePanel;
+    const highlight = panel => {
+      activePanel?.classList.remove('clinic-channel-focused');
+      activePanel = panel;
+      activePanel?.classList.add('clinic-channel-focused');
+      document.body.classList.toggle('clinic-channel-focus', Boolean(activePanel));
+    };
+    document.addEventListener('pointerdown', event => {
+      if (activePanel && !activePanel.contains(event.target)) highlight(null);
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && activePanel) highlight(null);
+    });
     const steps = Object.entries(setupChannelLabels).map(([channel, name]) => {
       const panel = document.createElement('details');
       panel.id = 'clinic-channel-' + channel;
@@ -973,10 +1042,15 @@
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         panel.open = true;
+        highlight(panel);
         heading.focus({ preventScroll: true });
         panel.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
       });
+      heading.addEventListener('click', event => {
+        if (!event.defaultPrevented && !panel.open) highlight(panel);
+      });
       panel.addEventListener('toggle', () => {
+        if (!panel.open && activePanel === panel) highlight(null);
         if (panel.open) link.setAttribute('aria-current','true');
         else link.removeAttribute('aria-current');
       });

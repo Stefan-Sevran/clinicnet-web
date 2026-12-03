@@ -17,6 +17,7 @@ const asset = 'assets/clinic.js';
 const stagingHost = 'eden-webhook-staging.onrender.com';
 const sha = data => createHash('sha256').update(data).digest('hex');
 const knownBundles = new Map([
+  ['messenger-guided-steps-3146f3a3cb3d', 'd66261be7605a73de12b0a2c3458c7acbaaa43a5f994165527b3530218e5dc65'],
   ['messenger-self-service-0fc904924d79', '003907c1b802bebfb022b278f79c9dd391eb272bf30a71eb88b16a851b0fbc79'],
   ['booking-settings-6c887e820cb9', '2cf9fcfc82517ba35d60bedab659b830ec2435566dedc08dbe9b3b3b91e21c33'],
   ['booking-settings-176181fb447f', '4d2bfa4b450f38ba1022424cf636cd5f3cf1a092ee36b9e25a93454a6e25eda6'],
@@ -93,7 +94,8 @@ if (!guide.includes('id="clinic-messenger-launch-step"')) {
   throw Error('The supplied revision is missing the guided Messenger setup.');
 }
 const result = (liveHtml.slice(0, liveStart) + guide + liveHtml.slice(liveEnd))
-  .replace(liveVersions[0][0], '/assets/clinic.js?v=messenger-guided-steps-' + revision.slice(0, 12));
+  .replace(liveVersions[0][0], '/assets/clinic.js?v=messenger-setup-polish-' + revision.slice(0, 12))
+  .replace(/\/assets\/clinic\.css(?:\?[^"\s]+)?/, '/assets/clinic.css?v=messenger-setup-polish-' + revision.slice(0, 12));
 
 const outputRoot = check ? tmpdir() : persistentRoot;
 mkdirSync(outputRoot, { recursive: true });
@@ -155,7 +157,7 @@ async function restorePublicFiles() {
   const files = new Map([...previewFiles].filter(([, path]) => !path.endsWith('.html')));
   for (const html of [result, ...documents.map(document => document.toString())]) {
     for (const [, path, query = ''] of html.matchAll(/(?:src|href)=["'](\/assets\/[a-zA-Z0-9_/.-]+)(\?[^"'\s]*)?["']/g)) {
-      if (path === '/' + asset || path.split('/').some(part => part === '..')) continue;
+      if ([('/' + asset), '/assets/clinic.css'].includes(path) || path.split('/').some(part => part === '..')) continue;
       files.set(path + query, path.slice(1));
     }
   }
@@ -176,6 +178,7 @@ const script = downloadFromRevision(asset);
 if (!script.includes("'/clinic/messenger/choose-page'") || !script.includes("'/clinic/messenger/activate'")) {
   throw Error('The supplied revision does not contain self-service Messenger setup.');
 }
+writeFileSync(join(stage, 'assets/clinic.css'), downloadFromRevision('assets/clinic.css'));
 writeFileSync(join(stage, asset), script);
 writeFileSync(join(stage, page), result);
 execFileSync(process.execPath, ['--check', join(stage, asset)]);

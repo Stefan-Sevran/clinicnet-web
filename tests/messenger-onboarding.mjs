@@ -48,3 +48,32 @@ test('the Facebook return focuses the next actionable control', () => {
     'clinic-messenger-connect', 'page-choice', 'clinic-details', 'clinic-messenger-start-test'
   ]);
 });
+
+test('currency suggestions use clinic address and leave unknown locations unset', () => {
+  const suggest = vm.runInNewContext(extract('suggestedMessengerCurrency', 'fillMessengerFacts') +
+    '\nsuggestedMessengerCurrency');
+  assert.equal(suggest('Cebu City, Philippines'), 'PHP');
+  assert.equal(suggest('Pattaya, Thailand'), 'THB');
+  assert.equal(suggest('Main Street'), '');
+});
+
+test('test preparation retries transport failures once and stops when the workspace changes', async () => {
+  const temporary = '  function isTemporaryWorkspaceError';
+  const retryStart = source.indexOf('  async function retryMessengerTest');
+  const retryEnd = source.indexOf('  async function startSetupTest');
+  const retry = vm.runInNewContext(source.slice(source.indexOf(temporary), source.indexOf('  async function retryWorkspaceRead')) +
+    source.slice(retryStart, retryEnd) + '\nretryMessengerTest', { setTimeout: callback => callback() });
+  let attempts = 0;
+  assert.equal(await retry(async () => {
+    if (++attempts === 1) throw Error('Failed to fetch');
+    return 'prepared';
+  }, () => true), 'prepared');
+  assert.equal(attempts, 2);
+  await assert.rejects(retry(async () => {
+    ++attempts;
+    throw Object.assign(Error('Page connection required'), { status: 409 });
+  }, () => true), /Page connection required/);
+  assert.equal(attempts, 3);
+  await retry(async () => { ++attempts; throw Error('Failed to fetch'); }, () => false);
+  assert.equal(attempts, 4);
+});

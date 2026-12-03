@@ -20,7 +20,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <link rel="icon" type="image/png" href="/assets/clinicnet-favicon.png?v=brand-3">
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="stylesheet" href="/assets/desktop-navigation.css">
-<link rel="stylesheet" href="/assets/clinic.css?v=booking-settings-1">
+<link rel="stylesheet" href="/assets/clinic.css?v=messenger-setup-polish-1">
 <link rel="stylesheet" href="/assets/ask-eden.css?v=feedback-2">
 <link rel="stylesheet" href="/assets/brand-actions.css?v=1">
 <script src="/assets/navigation.js?v=2"></script>
@@ -30,7 +30,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script defer src="/assets/clinic-rescue.js?v=1"></script>
 <script defer src="/assets/clinic-operations.js?v=3"></script>
-<script defer src="/assets/clinic.js?v=messenger-guided-steps-2"></script>
+<script defer src="/assets/clinic.js?v=messenger-setup-polish-1"></script>
 </head><body data-page="clinic" data-header="visible" data-footer="visible">
 <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="ecn-site-header">
@@ -164,7 +164,7 @@ fetchpriority="high"
       </section>
       <section id="clinic-messenger-guide" class="clinic-panel clinic-messenger-guide" aria-labelledby="clinic-messenger-title" hidden>
         <h2 id="clinic-messenger-title" tabindex="-1">Set up Messenger</h2>
-        <p id="clinic-messenger-page"></p>
+        <div class="clinic-messenger-meta"><p id="clinic-messenger-page"></p><p id="clinic-messenger-connected-status" hidden>Page connected</p></div>
         <div id="clinic-messenger-import" class="clinic-event" hidden>
           <p id="clinic-messenger-import-help"></p>
           <div class="clinic-messenger-actions">
@@ -180,11 +180,25 @@ fetchpriority="high"
             <button id="clinic-messenger-edit-facts" type="button" aria-controls="clinic-messenger-facts" aria-expanded="false" class="clinic-secondary" hidden>Review Messenger setup details</button>
             <form id="clinic-messenger-facts" class="clinic-form clinic-messenger-facts" hidden>
               <label>Services and prices <textarea name="services" maxlength="900" required placeholder="e.g. Dental cleaning from ₱1,500. Staff confirm all other prices."></textarea></label>
+              <label>Price currency
+                <select name="currency">
+                  <option value="">Not specified</option><option value="PHP">Philippine peso (PHP)</option>
+                  <option value="THB">Thai baht (THB)</option><option value="USD">US dollar (USD)</option>
+                  <option value="SGD">Singapore dollar (SGD)</option><option value="MYR">Malaysian ringgit (MYR)</option>
+                  <option value="EUR">Euro (EUR)</option><option value="GBP">British pound (GBP)</option>
+                  <option value="AUD">Australian dollar (AUD)</option><option value="CAD">Canadian dollar (CAD)</option>
+                  <option value="IDR">Indonesian rupiah (IDR)</option><option value="VND">Vietnamese dong (VND)</option>
+                </select>
+              </label>
               <label>Opening hours <textarea name="hours" maxlength="900" required placeholder="e.g. Monday to Saturday, 9 AM to 5 PM"></textarea></label>
               <label>Address or directions <textarea name="address" maxlength="900" required placeholder="Street address or directions patients need"></textarea></label>
               <label>Booking notes for patients <textarea name="bookingRules" maxlength="900" required aria-describedby="clinic-messenger-booking-notes-help" placeholder="e.g. Call us for same-day appointments or to reschedule."></textarea><small id="clinic-messenger-booking-notes-help">Add practical details like deposits, preparation, or rescheduling. Staff confirm all appointment times.</small></label>
               <label>Preferred language <input name="language" maxlength="120" placeholder="e.g. English and Tagalog"></label>
               <label>Appointment handling <select name="bookingMode" aria-describedby="clinic-messenger-booking-mode-help"><option value="request">Collect booking requests in Messenger</option><option value="information">Direct patients to the clinic team</option></select><small id="clinic-messenger-booking-mode-help">Collect requests saves the service and preferred time for staff. Direct patients tells them how to contact the clinic to book.</small></label>
+              <details id="clinic-messenger-extra-details">
+                <summary>Additional details <span>(optional)</span></summary>
+                <label>What else should Eden know? <textarea name="additionalDetails" maxlength="3000" rows="4" placeholder="Price ranges and what’s included, treatment steps, approved upgrades, insurance policies"></textarea></label>
+              </details>
               <div class="clinic-messenger-actions">
                 <button id="clinic-messenger-facts-save" type="submit">Confirm clinic facts</button>
                 <button id="clinic-messenger-cancel-facts" type="button" class="clinic-secondary" hidden>Cancel</button>
