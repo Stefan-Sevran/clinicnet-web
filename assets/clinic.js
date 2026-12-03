@@ -270,7 +270,7 @@
         throw Error(result.message || 'Messenger setup could not continue. Try again.');
       }
       if (path === '/clinic/messenger/finish' && response.status === 422) {
-        throw Error('Facebook did not grant access to the Page for this location. Sign in with a profile that manages the Page, then select it under Edit settings.');
+        throw Error('Eden couldn’t connect a Page. Try again with the Facebook profile that manages it. If Facebook offers previous settings, choose Edit settings and add your clinic’s Page. Keep any Pages you already use selected.');
       }
       if (path === '/clinic/messenger/finish' && response.status === 409) {
         throw Error('That Facebook Page or clinic location already has a Messenger connection. Open the workspace that manages it.');
@@ -454,10 +454,26 @@
 
   function messengerOnboardingStep(setup) {
     if (setup.selfServiceStatus === 'connected') return 0;
-    if (!hasMessengerFacts(setup.facts)) return 1;
-    if (!setup.webhookVerified) return 2;
+    if (!setup.webhookVerified) return 1;
+    if (!hasMessengerFacts(setup.facts)) return 2;
     if (!setup.testPassed) return 3;
     return 4;
+  }
+
+  function focusMessengerNextAction(setup) {
+    if (!setup?.selfService) return;
+    const step = messengerOnboardingStep(setup);
+    if (step === 1) {
+      const form = byId('clinic-messenger-page-choice');
+      const choice = form.hidden ? null : form.querySelector('label:not([hidden]) select, button[type="submit"]');
+      (choice || byId('clinic-messenger-connect')).focus();
+    } else if (step === 2) {
+      factsForm.querySelector('textarea').focus();
+    } else if (step === 3) {
+      byId('clinic-messenger-start-test').focus();
+    } else if (step === 4) {
+      byId('clinic-messenger-activate').focus();
+    }
   }
 
   function renderMessengerGuide({ resetFacts = false } = {}) {
@@ -497,13 +513,17 @@
       const launchStep = byId('clinic-messenger-launch-step');
       const activate = byId('clinic-messenger-activate');
       (selfService ? launchStep.querySelector('.clinic-messenger-actions') : steps[0]).append(activate);
+      if (selfService) steps[0].before(steps[1]);
+      else steps[1].before(steps[0]);
     }
-    for (const [index, step] of steps.slice(0, 3).entries()) {
+    const orderedSteps = selfService ? [steps[1], steps[0], steps[2]] : steps.slice(0, 3);
+    for (const [index, step] of orderedSteps.entries()) {
       const current = activeStep === index + 1;
       step.hidden = Boolean(activeStep && !current);
       if (current) step.setAttribute('aria-current', 'step');
       else step.removeAttribute('aria-current');
     }
+    steps[0].querySelector('h3').textContent = selfService ? 'Confirm your clinic details' : 'Confirm clinic facts';
     steps[2].querySelector('h3').textContent = selfService ? 'Try a test booking' : 'Test your Messenger reply';
     show('clinic-messenger-launch-step', activeStep === 4);
     show('clinic-messenger-activate', activeStep === 4);
@@ -511,7 +531,7 @@
       ? 'Step ' + activeStep + ' of 4 · ' + setup.clinicName
       : selfService && connected ? 'Patient replies are on · ' + setup.clinicName
       : 'Facebook Page · ' + setup.clinicName;
-    byId('clinic-messenger-facts-save').textContent = activeStep === 1 ? 'Save and continue' : 'Confirm clinic facts';
+    byId('clinic-messenger-facts-save').textContent = activeStep === 2 ? 'Save and continue' : 'Confirm clinic facts';
     renderMessengerPageChoice(setup);
     for (const [step, label, done] of [
       [steps[0], factsReady ? 'Saved' : 'Required', factsReady],
@@ -534,7 +554,7 @@
     const waiting = ready && setupTest && !complete && (Boolean(test) || !expired);
     const canSend = waiting && !test && setupTest.message;
     const opened = waiting && setupTest.opened;
-    show('clinic-messenger-import', draft && !importedLocation && (!activeStep || activeStep === 1));
+    show('clinic-messenger-import', draft && !importedLocation && (!activeStep || activeStep === 2));
     if (draft) {
       byId('clinic-messenger-import-help').textContent = 'Review the details from ' + draft.clinic +
         ' before saving them for Messenger.';
@@ -557,8 +577,8 @@
     if (selfService) byId('clinic-messenger-connect-help').textContent = authorized
       ? 'Your Facebook Page is connected.'
       : byId('clinic-messenger-page-choice').hidden
-        ? 'Continue to Facebook and sign in with the profile that manages your clinic’s Page.'
-        : 'Select your clinic’s Page below. Eden will check access and connect it.';
+        ? 'Use the Facebook profile that manages your clinic’s Page.'
+        : 'Choose the Page you want to connect to this location.';
     const connectOptions = byId('clinic-messenger-connect-options');
     const connectState = (selfService || factsReady) ? (authorized ? 'authorized' : 'ready') : 'waiting';
     const connectOptionsState = selfService ? 'self-service-' + connectState : connectState;
@@ -598,7 +618,7 @@
       setup.clinicName + ' and press Send. Then return here. Posts and comments on Facebook are public.';
     else if (opened) instruction = 'We’ll look for Eden’s reply after you send the test message in the clinic’s private Messenger chat.';
     else if (ready) instruction = expired ? 'This test message expired. Create a new one to continue.' :
-      selfService ? 'Page connected. Send a private test to see Eden reply and create a sample booking request in Daily Action.' :
+      selfService ? 'Page connected. Try a private booking request in Messenger.' :
         'Send a private message to check that Eden replies and brings the inquiry here.';
     if (help.textContent !== instruction) help.textContent = instruction;
     byId('clinic-messenger-test-instructions').hidden = !canSend;
@@ -606,9 +626,9 @@
     show('clinic-messenger-test-retry-send', canSend && chatUrl && setup.pageUrl);
     const start = byId('clinic-messenger-start-test');
     show(start.id, ready && (complete || (!test && !waiting)));
-    start.textContent = complete ? 'Run another test' : selfService ? 'Prepare test booking message' : 'Prepare a test message';
+    start.textContent = complete ? 'Run another test' : selfService ? 'Start test booking' : 'Prepare a test message';
     start.classList.toggle('clinic-secondary', complete);
-    show('clinic-messenger-test-page', chatUrl);
+    show('clinic-messenger-test-page', chatUrl && (!selfService || !opened));
     show('clinic-messenger-test-page-fallback', canSend && !chatUrl && setup.pageUrl);
     show('clinic-messenger-check-test', opened || (test && !complete));
     show('clinic-messenger-open-daily', complete);
@@ -646,9 +666,7 @@
       renderChannels();
       renderMessengerGuide({ resetFacts: true });
       if (setup.selfService && setup.selfServiceStatus !== 'connected') {
-        const step = messengerOnboardingStep(setup);
-        messengerGuideStatus(step === 2 ? 'Clinic details saved. Connect your Facebook Page next.' : 'Clinic details saved.', 'success');
-        byId(step === 2 ? 'clinic-messenger-connect' : step === 3 ? 'clinic-messenger-start-test' : 'clinic-messenger-activate').focus();
+        focusMessengerNextAction(setup);
         return;
       }
       messengerGuideStatus('Clinic facts saved for Messenger.', 'success');
@@ -703,7 +721,7 @@
   });
   byId('clinic-messenger-connect').addEventListener('click', event => {
     const setup = selectedMessengerGuide();
-    if (setup?.selfService ? hasMessengerFacts(setup.facts) : setup?.facts) startMessenger(event.currentTarget, setup);
+    if (setup && (setup.selfService || setup.facts)) startMessenger(event.currentTarget, setup);
   });
   function renderMessengerPageChoice(setup) {
     const pending = messengerPageChoice;
@@ -716,13 +734,15 @@
     label.textContent = 'Facebook Page';
     const select = document.createElement('select');
     select.required = true;
-    select.append(new Option('Choose your clinic’s Page', ''));
+    const onlyPage = pending.pages.length === 1 ? pending.pages[0] : null;
+    if (!onlyPage) select.append(new Option('Choose your clinic’s Page', ''));
     for (const page of pending.pages) select.append(new Option(page.name, page.id));
     label.append(select);
     const submit = document.createElement('button');
     submit.type = 'submit';
-    submit.textContent = 'Connect selected Page';
-    const back = channelButton('Use a different Facebook sign-in', () => {
+    label.hidden = Boolean(onlyPage);
+    submit.textContent = onlyPage ? 'Connect ' + onlyPage.name : 'Connect selected Page';
+    const back = channelButton('Choose a different Page in Facebook', () => {
       messengerPageChoice = null;
       renderMessengerGuide();
       byId('clinic-messenger-connect').focus();
@@ -744,8 +764,11 @@
         await refreshAccounts(accountId, locationId);
         if (isCurrent()) {
           focusSetupChannel({ accountId, locationId, channel:'facebook_messenger' });
-          messengerGuideStatus('Page connected. Send a private test message to continue.', 'success');
-          byId('clinic-messenger-start-test').focus();
+          const current = selectedMessengerGuide();
+          if (current && messengerOnboardingStep(current) === 2) {
+            messengerGuideStatus('Page connected. Confirm your clinic details to continue.', 'success');
+          }
+          focusMessengerNextAction(current);
         }
       } catch (error) {
         if (isCurrent()) messengerGuideStatus(error.message, 'error');
@@ -1872,7 +1895,7 @@
     const nextMessengerStep = messengerSetup?.selfService && messengerOnboardingStep(messengerSetup);
     if (nextMessengerStep) return {
       messengerSetup, guided, stage: 'messenger_setup',
-      label: ['','Clinic details needed','Connect your Page','Ready to test','Test passed'][nextMessengerStep]
+      label: ['','Connect your Page','Clinic details needed','Ready to test','Test passed'][nextMessengerStep]
     };
     const needsFacts = guided && !messengerSetup.selfService && ['connected','verifying'].includes(connection?.status) &&
       !hasMessengerFacts(messengerSetup.facts);
@@ -4282,6 +4305,7 @@
       throw Error('Messenger sign-in expired. Return to the Facebook connection step to try again.');
     }
     const { accountId, locationId } = expected;
+    const userId = state.session.user.id;
     let result;
     try {
       if (!code) throw Error('Messenger authorization was cancelled. You can connect again when ready.');
@@ -4289,16 +4313,23 @@
         method: 'POST', body: JSON.stringify({ accountId, locationId, code, state: returnedState })
       });
     } catch (error) {
+      if (state.session?.user?.id !== userId) return;
       await refreshAccounts(accountId, locationId);
+      if (state.session?.user?.id !== userId) return;
       focusSetupChannel({ accountId, locationId, channel: 'facebook_messenger' });
-      throw error;
+      if (!selectedMessengerGuide()?.selfService) throw error;
+      messengerGuideStatus(error.message, 'error');
+      byId('clinic-messenger-connect').focus();
+      return;
     }
+    if (state.session?.user?.id !== userId) return;
     if (result.status === 'choose_page') {
-      messengerPageChoice = { accountId, locationId, userId: state.session.user.id,
+      messengerPageChoice = { accountId, locationId, userId,
         choiceId: result.choiceId, pages: result.pages };
       await refreshAccounts(accountId, locationId);
+      if (state.session?.user?.id !== userId) return;
       focusSetupChannel({ accountId, locationId, channel:'facebook_messenger' });
-      byId('clinic-messenger-page-choice').querySelector('select')?.focus();
+      focusMessengerNextAction(selectedMessengerGuide());
       return;
     }
     await refreshAccounts(accountId, locationId);
