@@ -1,12 +1,15 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 
-const [revision, folder, mode] = process.argv.slice(2);
-if (!/^[a-f0-9]{40}$/.test(revision || '') || !folder || (mode && mode !== '--check')) {
-  throw Error('Pass a staging Git revision and a preview folder (or auto), optionally followed by --check.');
+const [revision, folder, ...flags] = process.argv.slice(2);
+const check = flags.includes('--check');
+const fromBackup = flags.includes('--from-backup');
+if (!/^[a-f0-9]{40}$/.test(revision || '') || !folder || flags.some(flag => !['--check', '--from-backup'].includes(flag))) {
+  throw Error('Pass a staging Git revision and a preview folder (or auto). Use --from-backup for the saved site folder.');
 }
 
 const page = 'clinic/index.html';
@@ -55,9 +58,16 @@ function findBundle() {
   return null;
 }
 
-const source = findBundle();
+const source = fromBackup ? resolve(folder) : findBundle();
 if (!source) throw Error('No verified Messenger or booking staging bundle was found.');
-console.log('Using existing staging bundle at ' + source);
+if (fromBackup) {
+  const worker = readFileSync(join(source, '_worker.js'));
+  if (sha(worker) !== 'e4d7b857d2ca33927aca5eda663bed59bbbb293c3621c5c177bfb9d457a5dab2' ||
+      !existsSync(join(source, '_headers'))) {
+    throw Error('This folder does not match the archived ClinicNet site backup.');
+  }
+}
+console.log((fromBackup ? 'Rebuilding staging from the site backup at ' : 'Using existing staging bundle at ') + source);
 const liveHtml = download(livePreview + '/clinic/').toString('utf8');
 const liveVersions = [...liveHtml.matchAll(versionPattern)];
 const liveDigest = liveVersions.length === 1 && knownBundles.get(liveVersions[0][1]);
@@ -85,7 +95,7 @@ if (!guide.includes('id="clinic-messenger-launch-step"')) {
 const result = (liveHtml.slice(0, liveStart) + guide + liveHtml.slice(liveEnd))
   .replace(liveVersions[0][0], '/assets/clinic.js?v=messenger-guided-steps-' + revision.slice(0, 12));
 
-const outputRoot = mode === '--check' ? tmpdir() : persistentRoot;
+const outputRoot = check ? tmpdir() : persistentRoot;
 mkdirSync(outputRoot, { recursive: true });
 const stage = mkdtempSync(join(outputRoot, 'eden-messenger-preview.'));
 cpSync(source, stage, {
@@ -93,16 +103,74 @@ cpSync(source, stage, {
   filter(path) {
     const name = basename(path);
     return path === source || (!name.startsWith('.') && !['backups', 'node_modules', 'eden-staging-bundles'].includes(name) &&
-      !/\.(?:zip|bak|log|pem|key)$/i.test(name) && !lstatSync(path).isSymbolicLink());
+      !/\.(?:zip|bak|log|pem|key)$|\.before-/i.test(name) && !lstatSync(path).isSymbolicLink());
   }
 });
-// Earlier booking snapshots use older styles and pilot chat assets. Preserve the current staging versions.
 const previewFiles = new Map([
-  ['assets/clinic.css', download(livePreview + '/assets/clinic.css')],
-  ['pearlsmile-cebu/index.html', download(livePreview + '/pearlsmile-cebu/')],
-  ['assets/pearlsmile-pilot.js', download(livePreview + '/assets/pearlsmile-pilot.js')]
+  ['/assets/clinic.css', 'assets/clinic.css'],
+  ['/pearlsmile-cebu/', 'pearlsmile-cebu/index.html'],
+  ['/assets/pearlsmile-pilot.js', 'assets/pearlsmile-pilot.js']
 ]);
-for (const [path, data] of previewFiles) writeFileSync(join(stage, path), data);
+
+async function restorePublicFiles() {
+  const run = promisify(execFile);
+  async function fetchFile(urlPath) {
+    const { stdout } = await run('curl', ['-fsSL', '--max-time', '30', livePreview + urlPath], {
+      encoding: 'buffer', maxBuffer: 16 * 1024 * 1024
+    });
+    if (!stdout.length) throw Error('Empty staging response for ' + urlPath);
+    return stdout;
+  }
+  async function restoreBatch(files) {
+    const entries = [...files];
+    const restored = [];
+    for (let index = 0; index < entries.length; index += 12) {
+      const batch = await Promise.all(entries.slice(index, index + 12).map(async ([url, path]) => {
+        const data = await fetchFile(url);
+        if (path.endsWith('.html') && !/^\s*<!doctype html/i.test(data.toString())) {
+          throw Error('Expected staging HTML at ' + url);
+        }
+        const target = join(stage, path);
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, data);
+        return data;
+      }));
+      restored.push(...batch);
+    }
+    return restored;
+  }
+
+  const pages = new Map();
+  for (const path of readdirSync(stage, { recursive: true })) {
+    if (/(?:^|\/)index\.html$/.test(path) && !['clinic/index.html', 'demo/index.html'].includes(path)) {
+      pages.set('/' + path.slice(0, -'index.html'.length), path);
+    }
+  }
+  const sitemap = await fetchFile('/sitemap.xml');
+  writeFileSync(join(stage, 'sitemap.xml'), sitemap);
+  for (const [, path] of sitemap.toString().matchAll(/<loc>https:\/\/clinicnet\.live(\/(?:[a-z0-9-]+\/)*)<\/loc>/g)) {
+    if (!['/clinic/', '/demo/'].includes(path)) pages.set(path, path.slice(1) + 'index.html');
+  }
+  const documents = await restoreBatch(pages);
+  const files = new Map([...previewFiles].filter(([, path]) => !path.endsWith('.html')));
+  for (const html of [result, ...documents.map(document => document.toString())]) {
+    for (const [, path, query = ''] of html.matchAll(/(?:src|href)=["'](\/assets\/[a-zA-Z0-9_/.-]+)(\?[^"'\s]*)?["']/g)) {
+      if (path === '/' + asset || path.split('/').some(part => part === '..')) continue;
+      files.set(path + query, path.slice(1));
+    }
+  }
+  // The public templates use versioned query strings for cache busting; each local asset has one path.
+  const uniqueAssets = new Map();
+  for (const [url, target] of files) uniqueAssets.set(target, url);
+  await restoreBatch([...uniqueAssets].map(([target, url]) => [url, target]));
+  console.log('Restored ' + pages.size + ' staging pages and ' + uniqueAssets.size + ' referenced assets.');
+}
+
+if (fromBackup) {
+  await restorePublicFiles();
+} else {
+  for (const [url, path] of previewFiles) writeFileSync(join(stage, path), download(livePreview + url));
+}
 execFileSync(process.execPath, ['--check', join(stage, 'assets/pearlsmile-pilot.js')]);
 const script = downloadFromRevision(asset);
 if (!script.includes("'/clinic/messenger/choose-page'") || !script.includes("'/clinic/messenger/activate'")) {
@@ -112,7 +180,7 @@ writeFileSync(join(stage, asset), script);
 writeFileSync(join(stage, page), result);
 execFileSync(process.execPath, ['--check', join(stage, asset)]);
 console.log('Validated guided Messenger staging bundle at ' + stage);
-if (mode !== '--check') {
+if (!check) {
   execFileSync('npx', ['wrangler', 'pages', 'deploy', '.', '--project-name', 'clinicnet-web',
     '--branch', 'codex/ask-eden-preview', '--commit-hash', revision], { cwd:stage, stdio:'inherit' });
 }
