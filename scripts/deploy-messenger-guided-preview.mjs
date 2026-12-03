@@ -15,7 +15,9 @@ const stagingHost = 'eden-webhook-staging.onrender.com';
 const sha = data => createHash('sha256').update(data).digest('hex');
 const knownBundles = new Map([
   ['messenger-self-service-0fc904924d79', '003907c1b802bebfb022b278f79c9dd391eb272bf30a71eb88b16a851b0fbc79'],
-  ['booking-settings-6c887e820cb9', '2cf9fcfc82517ba35d60bedab659b830ec2435566dedc08dbe9b3b3b91e21c33']
+  ['booking-settings-6c887e820cb9', '2cf9fcfc82517ba35d60bedab659b830ec2435566dedc08dbe9b3b3b91e21c33'],
+  ['booking-settings-176181fb447f', '4d2bfa4b450f38ba1022424cf636cd5f3cf1a092ee36b9e25a93454a6e25eda6'],
+  ['booking-settings-09cac030a046', '6ec97a9a4ab6ed9a4316a70081eae78fe361ba2ae95c4e7ab9d2d26e14f9562f']
 ]);
 const livePreview = 'https://codex-ask-eden-preview.clinicnet-web.pages.dev';
 const persistentRoot = join(homedir(), 'eden-staging-bundles');
@@ -94,6 +96,14 @@ cpSync(source, stage, {
       !/\.(?:zip|bak|log|pem|key)$/i.test(name) && !lstatSync(path).isSymbolicLink());
   }
 });
+// Earlier booking snapshots use older styles and pilot chat assets. Preserve the current staging versions.
+const previewFiles = new Map([
+  ['assets/clinic.css', download(livePreview + '/assets/clinic.css')],
+  ['pearlsmile-cebu/index.html', download(livePreview + '/pearlsmile-cebu/')],
+  ['assets/pearlsmile-pilot.js', download(livePreview + '/assets/pearlsmile-pilot.js')]
+]);
+for (const [path, data] of previewFiles) writeFileSync(join(stage, path), data);
+execFileSync(process.execPath, ['--check', join(stage, 'assets/pearlsmile-pilot.js')]);
 const script = downloadFromRevision(asset);
 if (!script.includes("'/clinic/messenger/choose-page'") || !script.includes("'/clinic/messenger/activate'")) {
   throw Error('The supplied revision does not contain self-service Messenger setup.');
