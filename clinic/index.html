@@ -30,7 +30,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script defer src="/assets/clinic-rescue.js?v=1"></script>
 <script defer src="/assets/clinic-operations.js?v=3"></script>
-<script defer src="/assets/clinic.js?v=messenger-self-service-1"></script>
+<script defer src="/assets/clinic.js?v=messenger-guided-steps-1"></script>
 </head><body data-page="clinic" data-header="visible" data-footer="visible">
 <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="ecn-site-header">
@@ -179,14 +179,14 @@ fetchpriority="high"
             <button id="clinic-messenger-profile-facts" type="button" class="clinic-secondary" hidden>Edit Messenger facts in Clinic Profile</button>
             <button id="clinic-messenger-edit-facts" type="button" aria-controls="clinic-messenger-facts" aria-expanded="false" class="clinic-secondary" hidden>Review Messenger setup details</button>
             <form id="clinic-messenger-facts" class="clinic-form clinic-messenger-facts" hidden>
-              <label>Services <textarea name="services" maxlength="900" required placeholder="e.g. Checkups, cleanings, and braces consultations"></textarea></label>
+              <label>Services and prices <textarea name="services" maxlength="900" required placeholder="e.g. Dental cleaning from ₱1,500. Staff confirm all other prices."></textarea></label>
               <label>Opening hours <textarea name="hours" maxlength="900" required placeholder="e.g. Monday to Saturday, 9 AM to 5 PM"></textarea></label>
               <label>Address or directions <textarea name="address" maxlength="900" required placeholder="Street address or directions patients need"></textarea></label>
               <label>Booking notes for patients <textarea name="bookingRules" maxlength="900" required aria-describedby="clinic-messenger-booking-notes-help" placeholder="e.g. Call us for same-day appointments or to reschedule."></textarea><small id="clinic-messenger-booking-notes-help">Add practical details like deposits, preparation, or rescheduling. Staff confirm all appointment times.</small></label>
               <label>Preferred language <input name="language" maxlength="120" placeholder="e.g. English and Tagalog"></label>
               <label>Appointment handling <select name="bookingMode" aria-describedby="clinic-messenger-booking-mode-help"><option value="request">Collect booking requests in Messenger</option><option value="information">Direct patients to the clinic team</option></select><small id="clinic-messenger-booking-mode-help">Collect requests saves the service and preferred time for staff. Direct patients tells them how to contact the clinic to book.</small></label>
               <div class="clinic-messenger-actions">
-                <button type="submit">Confirm clinic facts</button>
+                <button id="clinic-messenger-facts-save" type="submit">Confirm clinic facts</button>
                 <button id="clinic-messenger-cancel-facts" type="button" class="clinic-secondary" hidden>Cancel</button>
               </div>
             </form>
@@ -233,113 +233,15 @@ fetchpriority="high"
               <button id="clinic-messenger-restart-test" class="clinic-secondary" type="button">Start a new test</button>
             </details>
           </li>
+          <li id="clinic-messenger-launch-step" hidden>
+            <h3>Your test booking request arrived</h3>
+            <p>Messenger is connected. Eden will start replying to patients when you turn replies on.</p>
+            <div class="clinic-messenger-actions">
+              <button id="clinic-messenger-view-booking-test" class="clinic-secondary" type="button">View test booking request</button>
+            </div>
+          </li>
         </ol>
         <p id="clinic-messenger-guide-status" class="clinic-status" role="status" hidden></p>
       </section>
       <!-- Clinic Daily work -->
-      <section id="clinic-owner-overview" aria-labelledby="clinic-overview-title" hidden>
-        <header class="clinic-overview-header">
-          <h1 id="clinic-overview-title">Owner Overview</h1>
-          <p id="clinic-overview-location"></p>
-        </header>
-        <div class="clinic-overview-grid">
-          <section class="clinic-overview-panel" aria-labelledby="clinic-overview-revenue-title">
-            <h3 id="clinic-overview-revenue-title">Revenue Rescue</h3>
-            <div id="clinic-overview-revenue" aria-live="polite"></div>
-            <a id="clinic-overview-open-report" class="clinic-overview-link" href="/clinic/?view=daily#clinic-rescue">Open Revenue Rescue report <span aria-hidden="true">→</span></a>
-          </section>
-          <section class="clinic-overview-panel" aria-labelledby="clinic-overview-services-title">
-            <h3 id="clinic-overview-services-title">Service connections</h3>
-            <ul id="clinic-overview-connections"></ul>
-          </section>
-        </div>
-      </section>
-      <div id="clinic-daily" class="clinic-daily" hidden>
-        <header class="clinic-workspace-heading clinic-daily-heading">
-          <div><h1>Daily Action</h1><p id="clinic-daily-location"></p></div>
-          <div class="clinic-daily-shortcuts">
-            <button id="clinic-daily-attention" type="button"><strong id="clinic-attention-count">0</strong> Needs attention</button>
-            <a href="#clinic-today-title"><strong id="clinic-today-count">0</strong> Booked today</a>
-          </div>
-        </header>
-        <section class="clinic-panel clinic-daily-primary" aria-labelledby="clinic-inbox-title">
-          <div class="clinic-inbox-heading">
-            <h2 id="clinic-inbox-title" tabindex="-1">Activity inbox</h2>
-            <div class="clinic-appointment-actions">
-              <button id="clinic-add-booking" type="button" aria-expanded="false" aria-controls="clinic-add-booking-form">Add booking</button>
-            </div>
-          </div>
-          <form id="clinic-add-booking-form" class="clinic-appointment-editor" aria-label="Add booking" hidden>
-            <label>Entry type<select name="entryType"><option value="booking">Scheduled appointment</option><option value="walkin">Completed walk-in</option></select></label>
-            <label>Patient name<input name="patientName" maxlength="120" required></label>
-            <label>Service<input name="service" maxlength="100" required></label>
-            <label>Appointment date and time<input name="appointment" type="datetime-local" aria-describedby="clinic-add-booking-zone" required></label>
-            <p id="clinic-add-booking-zone"></p>
-            <div class="clinic-appointment-actions">
-              <button type="submit">Book appointment</button>
-              <button id="clinic-add-booking-close" type="button" class="clinic-secondary">Close</button>
-            </div>
-            <p id="clinic-add-booking-feedback" class="clinic-appointment-error" role="alert" hidden></p>
-          </form>
-          <p id="clinic-add-booking-result" role="status" hidden></p>
-          <div class="clinic-inbox-filters" role="group" aria-label="Filter activity">
-            <button type="button" data-filter="all" aria-pressed="true">All activity</button>
-            <button type="button" data-filter="attention" aria-pressed="false">Needs attention</button>
-            <button type="button" data-filter="assigned" aria-pressed="false">Assigned to me</button>
-            <button type="button" data-filter="booked" aria-pressed="false">Booked</button>
-            <button type="button" data-filter="tests" aria-pressed="false">Setup tests</button>
-          </div>
-          <div id="clinic-inbox" class="clinic-events" aria-live="polite"></div>
-        </section>
-        <div class="clinic-daily-side">
-        <section class="clinic-panel clinic-today" aria-labelledby="clinic-today-title">
-          <h2 id="clinic-today-title" tabindex="-1">Today’s appointments</h2>
-          <p id="clinic-today-date"></p>
-          <div id="clinic-today" class="clinic-events"></div>
-        </section>
-        <section class="clinic-panel clinic-daily-review" aria-labelledby="clinic-daily-review-title">
-          <h2 id="clinic-daily-review-title">Visit review</h2>
-          <details id="clinic-attribution-reviews"><summary>Visit attribution to review</summary><div></div></details>
-          <details id="clinic-pending-visits"><summary>Visit amounts awaiting entry</summary><div></div></details>
-        </section>
-        </div>
-      </div>
-      <section id="clinic-revenue-view" aria-labelledby="clinic-revenue-title" hidden>
-        <header class="clinic-workspace-heading">
-          <div><h1 id="clinic-revenue-title" tabindex="-1">Revenue Rescue</h1><p id="clinic-revenue-location"></p></div>
-        </header>
-        <details id="clinic-rescue" class="clinic-rescue" hidden>
-          <summary hidden tabindex="-1">Revenue Rescue Reports</summary>
-          <div id="clinic-rescue-body" aria-live="polite"></div>
-        </details>
-      </section>
-      <!-- /Clinic Daily work -->
-    </div>
-  </div>
-</main>
-
-<footer class="ecn-footer">
-<nav aria-label="Eden Clinic Network services">
-<a  href="/audit/">🔥 Clinic Audit</a>
-<a href="/ai-receptionist/">🌶️ AI Receptionist</a>
-<a href="/calculator/">Revenue Calculator</a>
-<a href="/missed-call-booking/">Missed Call Booking</a>
-<a  href="/">Message Booking</a>
-<a href="/ai-booking-form/">AI Booking Form</a>
-</nav>
-<nav class="ecn-footer-secondary" aria-label="Company information">
-<a href="/about/">About</a>
-<a href="/research/">Research</a>
-<a href="/certification/">Certification</a>
-<a href="/for-hospitals/">For Hospitals</a>
-<a href="/privacy/">Privacy</a>
-<a href="/terms/">ToS</a>
-</nav>
-<p class="ecn-footer-promise">
-<span>Missed call or late reply = Lost patient</span>
-<strong>Get them back in seconds</strong>
-</p>
-<small>© 2026 Eden Clinic Network LLC</small>
-</footer>
-
-</body></html>
+      <sec

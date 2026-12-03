@@ -195,9 +195,30 @@
   function timedRead(work) {
     let timer;
     const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(Error('The workspace request timed out.')), 15000);
+      timer = setTimeout(() => reject(Object.assign(Error('The workspace request timed out.'), {
+        code: 'WORKSPACE_READ_TIMEOUT'
+      })), 15000);
     });
     return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+  }
+
+  function isTemporaryWorkspaceError(error) {
+    return error?.code === 'WORKSPACE_READ_TIMEOUT' ||
+      [408, 500, 502, 503, 504].includes(error?.status) ||
+      ['AbortError', 'TimeoutError', 'AuthRetryableFetchError'].includes(error?.name) ||
+      /failed to fetch|fetch failed|networkerror|network request failed|^load failed$/i.test(error?.message || '');
+  }
+
+  async function retryWorkspaceRead(work, current = () => true) {
+    try {
+      return await work();
+    } catch (error) {
+      if (!current()) return;
+      if (!isTemporaryWorkspaceError(error)) throw error;
+      status('Reconnecting to your workspace…');
+      await new Promise(resolve => setTimeout(resolve, 650));
+      if (current()) return work();
+    }
   }
 
   function showWorkspaceLoadError(error, retry = () => recoverWorkspace(true)) {
@@ -217,7 +238,7 @@
 
   async function workspaceLoad(generation, work) {
     try {
-      await work();
+      await retryWorkspaceRead(work, () => generation === state.generation);
       if (generation === state.generation) workspaceLoadFailed = false;
     } catch (error) {
       if (generation !== state.generation) return;
@@ -266,7 +287,9 @@
         error.status = 409;
         throw error;
       }
-      throw Error('Workspace request failed (' + response.status + '). Please retry.');
+      throw Object.assign(Error('Workspace request failed (' + response.status + '). Please retry.'), {
+        status: response.status
+      });
     }
     return response.json();
   }
@@ -319,243 +342,7 @@
     const [locations, membership, setups] = await timedRead(Promise.all([
       request('/clinic/locations?accountId=' + encodeURIComponent(accountId)),
       state.client.from('clinic_memberships').select('role')
-        .eq('account_id', accountId).eq('user_id', state.session.user.id).maybeSingle(),
-      messengerSetupAvailable ? request('/clinic/messenger/setups?accountId=' + encodeURIComponent(accountId))
-        .catch(() => []) : []
-    ]));
-    if (generation !== state.generation) return;
-    if (membership.error) throw membership.error;
-    state.locations = locations;
-    canManageClinic = ['owner', 'admin'].includes(membership?.data?.role);
-    isClinicOwner = membership?.data?.role === 'owner';
-    show('clinic-team-invite', isClinicOwner && locations.length > 0);
-    show('clinic-invite-link', false);
-    byId('clinic-invite-url').value = '';
-    messengerSetups = setups.map(setup => ({ ...setup, accountId }));
-    if (!messengerSetupAvailable && canManageClinic && legacyMessengerConnect?.accountId === accountId) {
-      messengerSetups = [legacyMessengerConnect];
-    }
-    selectOptions(byId('clinic-location'), locations, preferredLocation || byId('clinic-location').value, 'name');
-    loadAlertEmail();
-    await loadActivity(false, generation);
-  }
-
-  function selectedMessengerGuide() {
-    return state.session && messengerSetups.find(setup => Object.hasOwn(setup, 'facts') &&
-      setup.accountId === byId('clinic-account').value && setup.locationId === byId('clinic-location').value);
-  }
-
-  function receiveOwnerSetup() {
-    const fromOwnerPage = location.hash.startsWith('#' + ownerSetupKey + '=');
-    const parameter = fromOwnerPage && new URLSearchParams(location.hash.slice(1)).get(ownerSetupKey);
-    if (fromOwnerPage) history.replaceState(null, '', location.pathname + location.search + '#clinic-channel-facebook_messenger');
-    try {
-      const raw = fromOwnerPage ? parameter : sessionStorage.getItem(ownerSetupKey);
-      if (!raw || raw.length > 8000) return null;
-      const { accountId, locationId, clinic, at, facts } = JSON.parse(raw);
-      if (typeof accountId !== 'string' || !workspaceId.test(accountId) ||
-          typeof locationId !== 'string' || !workspaceId.test(locationId)) return null;
-      if (typeof clinic !== 'string' || !clinic.trim() || clinic.length > 120 || !Number.isFinite(at) ||
-          Date.now() - at > ownerSetupLifetime || at - Date.now() > 60000 || !facts) return null;
-      const allowed = {};
-      for (const name of ['services', 'hours', 'address', 'bookingRules', 'language']) {
-        const value = facts[name];
-        if (typeof value !== 'string' || value.length > (name === 'language' ? 120 : 900)) return null;
-        allowed[name] = value;
-      }
-      if (!['request', 'information'].includes(facts.bookingMode)) return null;
-      allowed.bookingMode = facts.bookingMode;
-      const details = { accountId, locationId, clinic, at, facts: allowed };
-      if (fromOwnerPage) sessionStorage.setItem(ownerSetupKey, JSON.stringify(details));
-      return details;
-    } catch { return null; }
-  }
-
-  function clearOwnerSetup() {
-    ownerSetup = null;
-    importedLocation = null;
-    try { sessionStorage.removeItem(ownerSetupKey); } catch { /* Continue without storage. */ }
-  }
-
-  function ownerSetupFor(setup) {
-    if (ownerSetup && Date.now() - ownerSetup.at > ownerSetupLifetime) clearOwnerSetup();
-    return ownerSetup && setup && ownerSetup.accountId === setup.accountId &&
-      ownerSetup.locationId === setup.locationId ? ownerSetup : null;
-  }
-
-  function fillMessengerFacts(facts) {
-    for (const field of factsForm.querySelectorAll('[name]')) {
-      field.value = facts?.[field.name] || (field.name === 'bookingMode' ? 'request' : '');
-    }
-  }
-
-  function messengerGuideStatus(message = '', kind = 'info') {
-    const note = byId('clinic-messenger-guide-status');
-    note.textContent = message;
-    note.dataset.kind = kind;
-    note.hidden = !message;
-  }
-
-  function isMessengerSetupSample(event) {
-    return event.channel === 'facebook_messenger' && event.details?.demo === true &&
-      Boolean(event.details.messengerSetupTestId);
-  }
-
-  function receivedSetupTest() {
-    return guideInbox.find(event => isMessengerSetupSample(event) &&
-      (!setupTest || event.details.messengerSetupTestId === setupTest.testId));
-  }
-
-  function messengerTestComplete() {
-    const setup = selectedMessengerGuide();
-    if (setup?.selfService) return setup.testPassed;
-    return state.connections.some(row => row.channel === 'facebook_messenger' && row.status === 'connected') &&
-      Boolean(receivedSetupTest());
-  }
-
-  function hasMessengerFacts(facts) {
-    return ['services','hours','address','bookingRules'].every(name=>
-      typeof facts?.[name] === 'string' && facts[name].trim());
-  }
-
-  function messengerTestChat(setup) {
-    if (/^\d{5,30}$/.test(String(setup.pageId || ''))) return 'https://m.me/' + setup.pageId;
-    let page;
-    try { page = new URL(setup.pageUrl); }
-    catch { return ''; }
-    if (page.origin !== 'https://www.facebook.com') return '';
-    const pageId = page.pathname === '/profile.php' ? page.searchParams.get('id') :
-      /^\/(\d{5,30})\/?$/.exec(page.pathname)?.[1];
-    return /^\d{5,30}$/.test(pageId) ? 'https://m.me/' + pageId : '';
-  }
-
-  function renderMessengerGuide({ resetFacts = false } = {}) {
-    const setup = selectedMessengerGuide();
-    guide.hidden = !setup;
-    show('clinic-messenger-steps', setup);
-    if (!setup) {
-      show('clinic-messenger-import', false);
-      return;
-    }
-    const factsReady = hasMessengerFacts(setup.facts);
-    const newLocation = guideLocation !== setup.locationId;
-    const draft = ownerSetupFor(setup);
-    if (newLocation || resetFacts) {
-      if (newLocation) {
-        setupTest = testReturn?.accountId === setup.accountId && testReturn.locationId === setup.locationId
-          ? { testId: testReturn.testId, opened: true } : null;
-        importedLocation = null;
-      }
-      guideLocation = setup.locationId;
-      const prefill = newLocation && !setup.facts && draft;
-      if (prefill) importedLocation = setup.locationId;
-      fillMessengerFacts(prefill ? draft.facts : setup.facts);
-      factsForm.hidden = factsReady;
-      messengerGuideStatus();
-    }
-    const connection = state.connections.find(row => row.channel === 'facebook_messenger');
-    const selfService = Boolean(setup.selfService);
-    const connected = selfService ? setup.selfServiceStatus === 'connected' : connection?.status === 'connected';
-    const authorized = selfService ? setup.webhookVerified : connected || connection?.status === 'verifying';
-    byId('clinic-messenger-title').textContent = connected ? 'Manage Messenger' : 'Set up Messenger';
-    const ready = authorized && (selfService || factsReady);
-    const steps = messengerSteps;
-    if (messengerStepList.dataset.selfService !== String(selfService)) {
-      messengerStepList.dataset.selfService = String(selfService);
-      messengerStepList.append(...(selfService ? [steps[1], steps[2], steps[0]] : steps));
-    }
-    steps[0].hidden = selfService && !setup.testPassed;
-    steps[0].querySelector('h3').textContent = selfService && !connected ? 'Turn on patient replies' : 'Confirm clinic facts';
-    show('clinic-messenger-activate', selfService && setup.testPassed && factsReady && !connected);
-    renderMessengerPageChoice(setup);
-    for (const [step, label, done] of [
-      [steps[0], factsReady ? 'Saved' : 'Required', factsReady],
-      [steps[1], authorized ? 'Authorized' : (selfService || factsReady) ? 'Ready to authorize' : 'After clinic facts', authorized],
-      [steps[2], selfService && setup.testPassed ? 'Test passed' : connected ? 'Connected' : ready ? 'Ready to test' : 'After authorization', connected || setup.testPassed]
-    ]) {
-      let badge = step.querySelector('.clinic-connect-stage');
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.className = 'clinic-connect-stage';
-        step.querySelector('h3').after(badge);
-      }
-      badge.textContent = label;
-      badge.dataset.connected = String(done);
-    }
-    const test = ready ? receivedSetupTest() : null;
-    const complete = selfService ? setup.testPassed : connected && Boolean(test);
-    const expired = setupTest?.expiresAt && setupTest.expiresAt <= Date.now();
-    const waiting = ready && setupTest && !complete && (Boolean(test) || !expired);
-    const canSend = waiting && !test && setupTest.message;
-    const opened = waiting && setupTest.opened;
-    byId('clinic-messenger-page').textContent = 'Facebook Page · ' + setup.clinicName;
-    show('clinic-messenger-import', draft && !importedLocation);
-    if (draft) {
-      byId('clinic-messenger-import-help').textContent = 'Review the details from ' + draft.clinic +
-        ' before saving them for Messenger.';
-    }
-    show('clinic-messenger-profile-facts', factsReady && factsForm.hidden);
-    show('clinic-messenger-edit-facts', factsReady && factsForm.hidden);
-    byId('clinic-messenger-facts-help').textContent = importedLocation ?
-      'These details come from your website receptionist setup. Review or edit them before saving for Messenger.' :
-      factsReady ? 'Manage replies in Clinic Profile. Set the preferred language and how Messenger handles appointment requests here.' :
-      'Use the information you already give to patients. Eden uses these details when it replies on Messenger.';
-    byId('clinic-messenger-edit-facts').setAttribute('aria-expanded', String(!factsForm.hidden && !importedLocation));
-    byId('clinic-messenger-use-import').setAttribute('aria-expanded', String(!factsForm.hidden && Boolean(importedLocation)));
-    show('clinic-messenger-cancel-facts', factsReady || importedLocation);
-    byId('clinic-messenger-connect-help').textContent = authorized ?
-      (connected ? (complete ? 'Your Facebook Page is connected.' :
-        'Your Facebook Page is connected. You can go straight to the reply test.') :
-        'Facebook approved access. Verify delivery in step 3.') :
-      (factsReady ? 'Connect ' + setup.clinicName + ' so Eden can receive and reply to its Messenger messages.' :
-        'Confirm your clinic facts first.');
-    if (selfService) byId('clinic-messenger-connect-help').textContent = authorized
-      ? 'Your Facebook Page is connected.' : 'Sign in with the Facebook profile that manages your clinic’s Page.';
-    const connectOptions = byId('clinic-messenger-connect-options');
-    const connectState = (selfService || factsReady) ? (authorized ? 'authorized' : 'ready') : 'waiting';
-    if (connectOptions.dataset.state !== connectState ||
-        connectOptions.dataset.location !== setup.locationId) {
-      connectOptions.open = connectState === 'ready';
-      connectOptions.dataset.state = connectState;
-      connectOptions.dataset.location = setup.locationId;
-    }
-    connectOptions.hidden = selfService ? authorized || !byId('clinic-messenger-page-choice').hidden : !factsReady;
-    byId('clinic-messenger-connect-summary').textContent = authorized ? 'Connection options' : 'What to click in Facebook';
-    const connect = byId('clinic-messenger-connect');
-    connect.textContent = selfService ? 'Connect Facebook Page' : authorized ? 'Reconnect in Facebook' : 'Continue to Facebook';
-    connect.classList.toggle('clinic-secondary', authorized);
-    const chatUrl = canSend ? messengerTestChat(setup) : '';
-    const help = byId('clinic-messenger-test-help');
-    let instruction = authorized
-      ? (selfService ? 'Prepare a private test message to check delivery.' : 'Confirm your clinic facts to start the private reply test.')
-      : selfService ? 'Connect Facebook to start the private test.' : 'Confirm your clinic facts and connect Facebook to start the test.';
-    if (selfService && complete && !connected) {
-      instruction = 'Test passed. Eden’s reply and the test inquiry were recorded. Confirm your clinic facts and turn on patient replies when ready.';
-    } else if (selfService && complete) {
-      instruction = 'Patient replies are on.';
-    } else if (complete) {
-      const booking = setup.facts.bookingMode === 'information'
-        ? 'direct patients to your clinic team for bookings.'
-        : 'collect booking requests. Your team confirms appointment times.';
-      instruction = 'Congratulations! Your AI receptionist is connected to Facebook Messenger. It can answer patient inquiries 24/7 and ' + booking;
-    } else if (test) instruction = 'Eden sent the test reply. Waiting for the Facebook Page connection to finish verifying.';
-    else if (canSend) instruction = 'If Facebook asks you to sign in, use your personal profile. Paste the test message into the private chat with ' +
-      setup.clinicName + ' and press Send. Then return here. Posts and comments on Facebook are public.';
-    else if (opened) instruction = 'We’ll look for Eden’s reply after you send the test message in the clinic’s private Messenger chat.';
-    else if (ready) instruction = expired ? 'This test message expired. Create a new one to continue.' :
-      'Send a private message to check that Eden replies and brings the inquiry here.';
-    if (help.textContent !== instruction) help.textContent = instruction;
-    byId('clinic-messenger-test-instructions').hidden = !canSend;
-    byId('clinic-messenger-test-recovery').hidden = !opened;
-    show('clinic-messenger-test-retry-send', canSend && chatUrl && setup.pageUrl);
-    const start = byId('clinic-messenger-start-test');
-    show(start.id, ready && (complete || (!test && !waiting)));
-    start.textContent = complete ? 'Run another test' : 'Prepare a test message';
-    start.classList.toggle('clinic-secondary', complete);
-    show('clinic-messenger-test-page', chatUrl);
-    show('clinic-messenger-test-page-fallback', canSend && !chatUrl && setup.pageUrl);
-    show('clinic-messenger-check-test', opened || (test && !complete));
-    show('clinic-messenger-open-daily', complete);
+       -open-daily', complete);
     if (canSend) {
       byId('clinic-messenger-test-message').value = setupTest.message;
       if (chatUrl) byId('clinic-messenger-test-page').href = chatUrl;
@@ -589,6 +376,12 @@
       clinicFactsRequest = undefined;
       renderChannels();
       renderMessengerGuide({ resetFacts: true });
+      if (setup.selfService && setup.selfServiceStatus !== 'connected') {
+        const step = messengerOnboardingStep(setup);
+        messengerGuideStatus(step === 2 ? 'Clinic details saved. Connect your Facebook Page next.' : 'Clinic details saved.', 'success');
+        byId(step === 2 ? 'clinic-messenger-connect' : step === 3 ? 'clinic-messenger-start-test' : 'clinic-messenger-activate').focus();
+        return;
+      }
       messengerGuideStatus('Clinic facts saved for Messenger.', 'success');
       const connection = state.connections.find(row => row.channel === 'facebook_messenger');
       byId(['verifying', 'connected'].includes(connection?.status) ? 'clinic-messenger-test-help' : 'clinic-messenger-connect').focus();
@@ -641,7 +434,7 @@
   });
   byId('clinic-messenger-connect').addEventListener('click', event => {
     const setup = selectedMessengerGuide();
-    if (setup?.selfService || setup?.facts) startMessenger(event.currentTarget, setup);
+    if (setup?.selfService ? hasMessengerFacts(setup.facts) : setup?.facts) startMessenger(event.currentTarget, setup);
   });
   function renderMessengerPageChoice(setup) {
     const pending = messengerPageChoice;
@@ -718,7 +511,7 @@
 
   async function startSetupTest(event) {
     const setup = selectedMessengerGuide();
-    if (!setup) return;
+    if (!setup || (setup.selfService && !hasMessengerFacts(setup.facts))) return;
     const button = event.currentTarget;
     button.disabled = true;
     messengerGuideStatus();
@@ -809,7 +602,7 @@
       if (messengerTestComplete()) {
         messengerGuideStatus();
         if (document.activeElement === document.body || document.activeElement === button) {
-          byId('clinic-messenger-test-help').focus();
+          byId(setup?.selfService && setup.selfServiceStatus !== 'connected' ? 'clinic-messenger-activate' : 'clinic-messenger-test-help').focus();
         }
       } else {
         messengerGuideStatus(receivedSetupTest() || (attempt?.expiresAt && attempt.expiresAt <= Date.now()) ? '' :
@@ -833,6 +626,342 @@
     byId('clinic-inbox-title').focus();
   }
   byId('clinic-messenger-open-daily').addEventListener('click', openDailyWork);
+  byId('clinic-messenger-view-booking-test').addEventListener('click', () => openInboxFilter('tests'));
+  heroAction.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const destination = heroAction.getAttribute('href');
+    if (destination === '#clinic-create') {
+      byId('clinic-create-form').querySelector('input').focus();
+    } else if (destination === '/clinic/?view=daily') {
+      openDailyWork();
+    } else {
+      switchWorkspaceView('setup', true);
+      channelSteps.find(step => step.link.dataset.connected !== 'true')?.link.click();
+    }
+  });
+
+  function createChannelSteps() {
+    const list = byId('clinic-channels');
+    const steps = Object.entries(setupChannelLabels).map(([channel, name]) => {
+      const panel = document.createElement('details');
+      panel.id = 'clinic-channel-' + channel;
+      panel.className = 'clinic-panel clinic-channel-detail';
+      panel.hidden = true;
+      const heading = document.createElement('summary');
+      heading.textContent = name;
+      const body = document.createElement('div');
+      const feedback = document.createElement('p');
+      feedback.className = 'clinic-channel-feedback';
+      feedback.setAttribute('role', 'status');
+      panel.append(heading, body, feedback);
+      if (channel === 'facebook_messenger') panel.append(guide);
+
+      const item = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = '#' + panel.id;
+      const marker = document.createElement('span');
+      marker.className = 'clinic-channel-marker';
+      marker.setAttribute('aria-hidden', 'true');
+      const copy = document.createElement('span');
+      const title = document.createElement('strong');
+      title.textContent = name;
+      const badge = document.createElement('small');
+      badge.className = 'clinic-connect-stage';
+      const action = document.createElement('span');
+      action.className = 'clinic-connect-link-action';
+      const updated = document.createElement('small');
+      updated.className = 'clinic-connection-updated';
+      updated.hidden = true;
+      copy.append(title, badge, updated);
+      link.append(marker, copy, action);
+      item.append(link);
+      list.append(item);
+      link.addEventListener('click', event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        panel.open = true;
+        heading.focus({ preventScroll: true });
+        panel.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+      });
+      panel.addEventListener('toggle', () => {
+        if (panel.open) link.setAttribute('aria-current','true');
+        else link.removeAttribute('aria-current');
+      });
+      return { channel, panel, heading, body, link, marker, badge, actionistener('submit', async event => {
+    event.preventDefault();
+    const setup = selectedMessengerGuide();
+    if (!setup) return;
+    const facts = Object.fromEntries(new FormData(factsForm));
+    const imported = importedLocation === setup.locationId ? ownerSetupFor(setup) : null;
+    const userId = state.session?.user?.id;
+    const isCurrentLocation = () => state.session?.user?.id === userId &&
+      selectedMessengerGuide()?.accountId === setup.accountId &&
+      selectedMessengerGuide()?.locationId === setup.locationId;
+    const fields = [...factsForm.elements];
+    fields.forEach(field => { field.disabled = true; });
+    try {
+      const { accountId, locationId } = setup;
+      const saved = await request('/clinic/messenger/facts', {
+        method: 'POST', body: JSON.stringify({ accountId, locationId, facts })
+      });
+      if (!isCurrentLocation()) return;
+      if (imported && ownerSetup === imported) clearOwnerSetup();
+      selectedMessengerGuide().facts = saved.facts;
+      clinicFactsRequest = undefined;
+      renderChannels();
+      renderMessengerGuide({ resetFacts: true });
+      if (setup.selfService && setup.selfServiceStatus !== 'connected') {
+        const step = messengerOnboardingStep(setup);
+        messengerGuideStatus(step === 2 ? 'Clinic details saved. Connect your Facebook Page next.' : 'Clinic details saved.', 'success');
+        byId(step === 2 ? 'clinic-messenger-connect' : step === 3 ? 'clinic-messenger-start-test' : 'clinic-messenger-activate').focus();
+        return;
+      }
+      messengerGuideStatus('Clinic facts saved for Messenger.', 'success');
+      const connection = state.connections.find(row => row.channel === 'facebook_messenger');
+      byId(['verifying', 'connected'].includes(connection?.status) ? 'clinic-messenger-test-help' : 'clinic-messenger-connect').focus();
+    } catch (error) {
+      if (isCurrentLocation()) messengerGuideStatus(error.message, 'error');
+    } finally { fields.forEach(field => { field.disabled = false; }); }
+  });
+
+  byId('clinic-messenger-use-import').addEventListener('click', () => {
+    const setup = selectedMessengerGuide();
+    const draft = ownerSetupFor(setup);
+    if (!draft) {
+      renderMessengerGuide();
+      messengerGuideStatus('Open Messenger from the website setup to review saved clinic details.');
+      return;
+    }
+    importedLocation = setup.locationId;
+    const facts = { ...draft.facts };
+    // Hours and services can be refreshed from the website. Keep channel-specific choices.
+    for (const name of ['address', 'bookingRules', 'language', 'bookingMode']) {
+      if (setup.facts?.[name]) facts[name] = setup.facts[name];
+    }
+    facts.hours ||= setup.facts?.hours || '';
+    fillMessengerFacts(facts);
+    factsForm.hidden = false;
+    renderMessengerGuide();
+    factsForm.querySelector('textarea').focus();
+  });
+  byId('clinic-messenger-dismiss-import').addEventListener('click', () => {
+    clearOwnerSetup();
+    renderMessengerGuide();
+  });
+
+  byId('clinic-messenger-profile-facts').addEventListener('click', () => {
+    switchWorkspaceView('profile',true);
+    focusProfileControl(byId('clinic-approved-facts').querySelector('textarea') || byId('clinic-profile-title'));
+  });
+
+  byId('clinic-messenger-edit-facts').addEventListener('click', () => {
+    factsForm.hidden = false;
+    renderMessengerGuide();
+    factsForm.elements.language.focus();
+  });
+  byId('clinic-messenger-cancel-facts').addEventListener('click', () => {
+    importedLocation = null;
+    renderMessengerGuide({ resetFacts: true });
+    const edit = byId('clinic-messenger-edit-facts');
+    const importButton = byId('clinic-messenger-use-import');
+    (edit.hidden ? (importButton.closest('[hidden]') ? factsForm.querySelector('textarea') : importButton) : edit).focus();
+  });
+  byId('clinic-messenger-connect').addEventListener('click', event => {
+    const setup = selectedMessengerGuide();
+    if (setup?.selfService ? hasMessengerFacts(setup.facts) : setup?.facts) startMessenger(event.currentTarget, setup);
+  });
+  function renderMessengerPageChoice(setup) {
+    const pending = messengerPageChoice;
+    const form = byId('clinic-messenger-page-choice');
+    form.hidden = !pending || pending.accountId !== setup.accountId || pending.locationId !== setup.locationId ||
+      pending.userId !== state.session?.user?.id;
+    if (form.hidden || form.dataset.choice === pending.choiceId) return;
+    form.dataset.choice = pending.choiceId;
+    const label = document.createElement('label');
+    label.textContent = 'Facebook Page';
+    const select = document.createElement('select');
+    select.required = true;
+    select.append(new Option('Choose your clinic’s Page', ''));
+    for (const page of pending.pages) select.append(new Option(page.name, page.id));
+    label.append(select);
+    const submit = document.createElement('button');
+    submit.type = 'submit';
+    submit.textContent = 'Connect selected Page';
+    const back = channelButton('Use a different Facebook sign-in', () => {
+      messengerPageChoice = null;
+      renderMessengerGuide();
+      byId('clinic-messenger-connect').focus();
+    }, true);
+    form.replaceChildren(label, submit, back);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (form.hidden || submit.disabled) return;
+      submit.disabled = select.disabled = back.disabled = true;
+      const { accountId, locationId, userId, choiceId } = pending;
+      const isCurrent = () => state.session?.user?.id === userId &&
+        byId('clinic-account').value === accountId && byId('clinic-location').value === locationId;
+      try {
+        await request('/clinic/messenger/choose-page', {
+          method: 'POST', body: JSON.stringify({ accountId, locationId, choiceId, pageId: select.value })
+        });
+        if (!isCurrent()) return;
+        messengerPageChoice = null;
+        await refreshAccounts(accountId, locationId);
+        if (isCurrent()) {
+          focusSetupChannel({ accountId, locationId, channel:'facebook_messenger' });
+          messengerGuideStatus('Page connected. Send a private test message to continue.', 'success');
+          byId('clinic-messenger-start-test').focus();
+        }
+      } catch (error) {
+        if (isCurrent()) messengerGuideStatus(error.message, 'error');
+      } finally { submit.disabled = select.disabled = back.disabled = false; }
+    };
+  }
+
+  async function activateMessengerReplies(button) {
+    const setup = selectedMessengerGuide();
+    if (!setup?.selfService || !setup.testPassed || !hasMessengerFacts(setup.facts)) return;
+    const { accountId, locationId } = setup;
+    const userId = state.session.user.id;
+    const isCurrent = () => state.session?.user?.id === userId &&
+      byId('clinic-account').value === accountId && byId('clinic-location').value === locationId;
+    button.disabled = true;
+    try {
+      await request('/clinic/messenger/activate', {
+        method:'POST', body:JSON.stringify({ accountId, locationId })
+      });
+      if (!isCurrent()) return;
+      await refreshAccounts(accountId, locationId);
+      if (isCurrent()) {
+        focusSetupChannel({ accountId, locationId, channel:'facebook_messenger' });
+        messengerGuideStatus('Patient replies are on.', 'success');
+      }
+    } catch (error) {
+      if (isCurrent()) messengerGuideStatus(error.message, 'error');
+    } finally { button.disabled = false; }
+  }
+
+  byId('clinic-messenger-activate').addEventListener('click', event => activateMessengerReplies(event.currentTarget));
+
+  async function startSetupTest(event) {
+    const setup = selectedMessengerGuide();
+    if (!setup || (setup.selfService && !hasMessengerFacts(setup.facts))) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    messengerGuideStatus();
+    try {
+      const { accountId, locationId } = setup;
+      const test = await request('/clinic/messenger/test', {
+        method: 'POST', body: JSON.stringify({ accountId, locationId })
+      });
+      if (selectedMessengerGuide()?.locationId !== locationId) return;
+      setupTest = test;
+      byId('clinic-messenger-test-recovery').open = false;
+      byId('clinic-messenger-test-instructions').open = false;
+      renderMessengerGuide();
+      const chat = byId('clinic-messenger-test-page');
+      if (chat.hidden) {
+        const instructions = byId('clinic-messenger-test-instructions');
+        instructions.open = true;
+        byId('clinic-messenger-copy-test').focus();
+      } else chat.focus();
+    } catch (error) {
+      if (selectedMessengerGuide()?.locationId === setup.locationId) messengerGuideStatus(error.message, 'error');
+    } finally { button.disabled = false; }
+  }
+  byId('clinic-messenger-start-test').addEventListener('click', startSetupTest);
+  byId('clinic-messenger-restart-test').addEventListener('click', startSetupTest);
+  async function copySetupMessage() {
+    const attempt = setupTest;
+    if (!attempt?.message || attempt.expiresAt <= Date.now()) {
+      renderMessengerGuide();
+      return false;
+    }
+    const field = byId('clinic-messenger-test-message');
+    try {
+      await navigator.clipboard.writeText(attempt.message);
+      if (attempt !== setupTest || guide.hidden) return false;
+      return true;
+    } catch {
+      if (attempt === setupTest && !guide.hidden) {
+        byId('clinic-messenger-test-instructions').open = true;
+        field.focus();
+        field.select();
+        messengerGuideStatus('Copy the selected test message and paste it into the clinic’s Messenger chat.');
+      }
+      return false;
+    }
+  }
+  byId('clinic-messenger-copy-test').addEventListener('click', async () => {
+    if (await copySetupMessage()) messengerGuideStatus('Test message copied.', 'success');
+  });
+  byId('clinic-messenger-find-page').addEventListener('click', () => {
+    if (!setupTest?.message) return;
+    setupTest.opened = true;
+    renderMessengerGuide();
+    byId('clinic-messenger-check-test').focus();
+  });
+  byId('clinic-messenger-test-page').addEventListener('click', event => {
+    if (!setupTest?.message || setupTest.expiresAt <= Date.now()) {
+      event.preventDefault();
+      renderMessengerGuide();
+      return;
+    }
+    setupTest.opened = true;
+    messengerGuideStatus();
+    renderMessengerGuide();
+    byId('clinic-messenger-check-test').focus();
+    void copySetupMessage().then(copied => {
+      if (copied) messengerGuideStatus('Copied. Paste the test message into the clinic’s Messenger chat and press Send.', 'success');
+    });
+  });
+  async function checkSetupReply() {
+    const attempt = setupTest;
+    if ((!attempt?.opened && !receivedSetupTest()) || guide.hidden || checkingTest || messengerTestComplete()) return;
+    const button = byId('clinic-messenger-check-test');
+    checkingTest = true;
+    button.disabled = true;
+    button.textContent = 'Checking…';
+    try {
+      const setup = selectedMessengerGuide();
+      if (setup?.selfService) {
+        const updated = await request('/clinic/messenger/setups?accountId=' + encodeURIComponent(setup.accountId));
+        if (selectedMessengerGuide() !== setup) return;
+        const selected = updated.find(item => item.locationId === setup.locationId && item.selfService);
+        if (selected) Object.assign(setup, selected);
+        renderMessengerGuide();
+      }
+      await refreshActivity(true);
+      if (attempt !== setupTest || guide.hidden) return;
+      if (messengerTestComplete()) {
+        messengerGuideStatus();
+        if (document.activeElement === document.body || document.activeElement === button) {
+          byId(setup?.selfService && setup.selfServiceStatus !== 'connected' ? 'clinic-messenger-activate' : 'clinic-messenger-test-help').focus();
+        }
+      } else {
+        messengerGuideStatus(receivedSetupTest() || (attempt?.expiresAt && attempt.expiresAt <= Date.now()) ? '' :
+          'Still waiting for the test reply. If you’ve sent the message, give it a few seconds and check again.');
+      }
+    } catch (error) {
+      if (attempt === setupTest && !guide.hidden) messengerGuideStatus(error.message, 'error');
+    } finally {
+      checkingTest = false;
+      button.disabled = false;
+      button.textContent = 'Check for reply';
+    }
+  }
+  byId('clinic-messenger-check-test').addEventListener('click', checkSetupReply);
+  window.addEventListener('focus', checkSetupReply);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) checkSetupReply();
+  });
+  function openDailyWork() {
+    switchWorkspaceView('daily', true);
+    byId('clinic-inbox-title').focus();
+  }
+  byId('clinic-messenger-open-daily').addEventListener('click', openDailyWork);
+  byId('clinic-messenger-view-booking-test').addEventListener('click', () => openInboxFilter('tests'));
   heroAction.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -1613,6 +1742,7 @@
   function connectClinicAction(channel, status) {
     if (!canManageClinic) return ['View status','A clinic owner or admin manages service connections.'];
     if (status === 'connected') return ['Manage','Review this connection and its settings.'];
+    if (status === 'messenger_setup') return ['Continue setup','Continue with your next Messenger setup step.'];
     if (status === 'facts') return ['Review clinic details','Confirm the information Eden uses when replying to patients.'];
     if (status === 'action_required') return ['Review setup','Review the connection and the steps to restore service.'];
     if (status === 'disconnected') return ['Review reconnection','Open the setup steps to get this service working again.'];
@@ -1805,6 +1935,11 @@
     const messengerSetup = includeWorkspaceDetails && channel === 'facebook_messenger' && messengerSetups.find(setup =>
       setup.accountId === byId('clinic-account').value && setup.locationId === byId('clinic-location').value);
     const guided = messengerSetup && Object.hasOwn(messengerSetup,'facts');
+    const nextMessengerStep = messengerSetup?.selfService && messengerOnboardingStep(messengerSetup);
+    if (nextMessengerStep) return {
+      messengerSetup, guided, stage: 'messenger_setup',
+      label: ['','Clinic details needed','Connect your Page','Ready to test','Test passed'][nextMessengerStep]
+    };
     const needsFacts = guided && !messengerSetup.selfService && ['connected','verifying'].includes(connection?.status) &&
       !hasMessengerFacts(messengerSetup.facts);
     const pageLive = includeWorkspaceDetails && publishedWebsite && channel === 'website_chat' &&
@@ -2461,2162 +2596,4 @@
     const [events, fallback] = views[inboxFilter];
     if (targetKey) {
       const index = events.findIndex(event => event.event_key === targetKey);
-      if (index >= 0) inboxPage = Math.floor(index / inboxPageSize);
-    }
-    const pageCount = Math.ceil(events.length / inboxPageSize);
-    inboxPage = Math.min(inboxPage, Math.max(0, pageCount - 1));
-    const start = inboxPage * inboxPageSize;
-    renderInboxEvents(events.slice(start, start + inboxPageSize), fallback);
-    if (pageCount <= 1) return;
-
-    const container = byId('clinic-inbox');
-    const pager = document.createElement('nav');
-    pager.className = 'clinic-appointment-actions clinic-inbox-pages';
-    pager.setAttribute('aria-label', 'Activity inbox pages');
-    const range = document.createElement('span');
-    range.textContent = (start + 1) + '–' + Math.min(start + inboxPageSize, events.length) + ' of ' + events.length;
-    for (const [label, offset] of [['Previous', -1], ['Next', 1]]) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'clinic-secondary';
-      button.textContent = label;
-      const nextPage = inboxPage + offset;
-      button.disabled = nextPage < 0 || nextPage >= pageCount;
-      button.addEventListener('click', () => {
-        inboxPage = nextPage;
-        renderDailyInbox();
-        const first = container.querySelector('article');
-        first.tabIndex = -1;
-        first.focus();
-      });
-      if (offset === 1) pager.append(range);
-      pager.append(button);
-    }
-    container.append(pager);
-  }
-
-  function openBookedActivity(eventKey, showConfirmation = false, filter = 'booked') {
-    const locate = () => [...byId('clinic-inbox').children].find(row => row.dataset.eventKey === eventKey);
-    let card = locate();
-    if (!card) {
-      inboxFilter = filter;
-      renderDailyInbox(eventKey);
-      card = locate();
-    }
-    if (!card) return false;
-    const confirmation = showConfirmation && card.querySelector('.clinic-messenger-confirmation');
-    const target = confirmation ? confirmation.querySelector('button') : card;
-    target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: 'nearest' });
-    return true;
-  }
-
-  function mergeDailyActivity(inbox, bookings) {
-    const byKey = new Map(inbox.filter(event => event.event_key).map(event => [event.event_key, event]));
-    for (const booking of bookings) {
-      if (!byKey.has(booking.event_key) && booking.event_key && booking.details?.demo !== true) {
-        byKey.set(booking.event_key, booking);
-      }
-    }
-    return [...byKey.values(), ...inbox.filter(event => !event.event_key)]
-      .filter(event => !['comment.draft', 'comment.messenger_started'].includes(event.kind))
-      .sort((a, b) => (Date.parse(b.occurred_at) || 0) - (Date.parse(a.occurred_at) || 0));
-  }
-
-  function renderDailyWork(inbox, bookings, locationId) {
-    if (inboxLocation !== locationId) {
-      inboxPage = 0;
-      inboxLocation = locationId;
-    }
-    if (manualBooking && (manualBooking.locationId !== locationId ||
-        manualBooking.accountId !== byId('clinic-account').value)) closeManualBooking();
-    dailyEvents = mergeDailyActivity(inbox, bookings);
-    renderDailyInbox();
-    renderTodayAppointments(locationId);
-    byId('clinic-daily-location').textContent = state.locations.find(row=>row.id===locationId)?.name || '';
-    daily.hidden = false;
-    updateHeroAction();
-  }
-
-  function renderTodayAppointments(locationId) {
-    const timeZone = clinicTimeZone(locationId);
-    const dateLabel = new Intl.DateTimeFormat(undefined, { timeZone, dateStyle: 'full' });
-    const timeLabel = new Intl.DateTimeFormat(undefined, { timeZone, timeStyle: 'short' });
-    const now = Date.now();
-    const today = dateLabel.format(now);
-    const list = byId('clinic-today');
-    const scope = byId('clinic-today-date');
-    scope.textContent = today + ' · Appointments recorded in Eden';
-    const calendarTest = window.edenClinicPreview && messengerSetups.some(setup =>
-      setup.locationId === locationId && setup.accountId === byId('clinic-account').value && setup.calendarTest);
-    renderDailyTimeFinder(scope, calendarTest ? locationId : null);
-    renderNativeCalendarButton(scope, calendarTest ? locationId : null);
-
-    const appointments = dailyEvents.flatMap(event => {
-      const latest = state.followups.get(event.event_key);
-      const test = event.details?.demo === true;
-      const calendarBooking = event.kind === 'booking.updated' && event.status === 'CONFIRMED' &&
-        (event.details?.calendarEventId || event.details?.nativeCalendar);
-      if (test && !(calendarTest && calendarBooking)) return [];
-      if (event.kind === 'booking.cancelled' || latest?.recorded_action === 'cancelled' || latest?.action === 'cancelled') return [];
-      const date = Date.parse(latest?.action === 'booked' ? latest.appointment_at :
-        calendarBooking ? event.details.appointmentAt : '');
-      return Number.isFinite(date) && dateLabel.format(date) === today ? [{ event, date, test }] : [];
-    }).sort((a, b) => a.date - b.date);
-
-    const liveCount = appointments.filter(item => !item.test).length;
-    byId('clinic-today-count').textContent = String(liveCount);
-    byId('clinic-home-appointments').textContent = liveCount + (liveCount === 1 ? ' appointment today' : ' appointments today');
-    if (!appointments.length) {
-      empty(list, 'No confirmed appointments recorded in Eden for today.');
-      return;
-    }
-    const next = appointments.find(item => !item.test && item.date >= now) ||
-      (calendarTest && appointments.find(item => item.test && item.date >= now));
-    list.replaceChildren();
-    for (const item of appointments) {
-      const { event, date, test } = item;
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = 'clinic-event clinic-secondary clinic-today-booking';
-      if (item === next) row.dataset.next = 'true';
-      const title = document.createElement('strong');
-      const name = patientName(event.details);
-      const service = event.details?.service;
-      title.textContent = name || service || event.summary || 'Appointment';
-      const time = document.createElement('small');
-      time.textContent = [item === next && 'Next appointment', timeLabel.format(date),
-        name && service, test ? 'Test appointment' : bookingSourceLabels[event.channel] || event.channel]
-        .filter(Boolean).join(' · ');
-      row.append(time, title);
-      row.addEventListener('click', () => openBookedActivity(event.event_key, false, test ? 'all' : 'booked'));
-      list.append(row);
-    }
-  }
-
-  function renderNativeCalendarButton(scope, locationId) {
-    const previous = scope.parentElement.querySelector('[data-native-calendar-button]');
-    const accountId = byId('clinic-account').value;
-    const userId = state.session?.user?.id;
-    const key = [userId, accountId, locationId].join(':');
-    if (locationId && previous?.dataset.nativeCalendarButton === key) return;
-    previous?.remove();
-    if (!locationId) return;
-    const button = channelButton('Open Eden Calendar', () => {
-      openNativeCalendar(button, locationId, accountId, userId);
-    }, true);
-    button.dataset.nativeCalendarButton = key;
-    scope.after(button);
-  }
-
-  function openNativeCalendar(trigger, locationId, accountId, userId) {
-    const timeZone = clinicTimeZone(locationId);
-    const today = clinicDateTimeValue(new Date().toISOString(), timeZone).slice(0, 10);
-    let week = new Date(today + 'T12:00:00Z');
-    week.setUTCDate(week.getUTCDate() - (week.getUTCDay() + 6) % 7);
-    const path = '/clinic/pilots/native-calendar';
-    const dialog = document.createElement('dialog');
-    dialog.className = 'clinic-journey clinic-native-calendar';
-    dialog.setAttribute('aria-labelledby', 'clinic-native-calendar-title');
-    dialog.innerHTML = `<h2 id="clinic-native-calendar-title" tabindex="-1">Eden Calendar</h2>
-      <p data-calendar-scope></p>
-      <div class="clinic-appointment-actions" data-calendar-nav></div>
-      <p role="status" data-calendar-feedback></p>
-      <section data-calendar-week aria-label="Week schedule"></section>
-      <form class="clinic-form" hidden>
-        <fieldset>
-          <legend></legend>
-          <label data-entry-title>Name<input name="title" maxlength="120"></label>
-          <label data-entry-service>Service<input name="service" maxlength="100"></label>
-          <label data-entry-start>Local date and time<input type="datetime-local" name="localStart"></label>
-          <label data-entry-minutes>Duration in minutes<input type="number" name="minutes" min="5" max="1440" step="1"></label>
-          <div class="clinic-appointment-actions">
-            <button type="submit">Save</button><button type="button" class="clinic-secondary" data-entry-back>Back to week</button>
-          </div>
-        </fieldset>
-      </form>`;
-    const field = name => dialog.querySelector('[data-calendar-' + name + ']');
-    field('scope').textContent = 'Staging schedule · Fictional appointments only · ' + timeZone;
-    const nav = field('nav'), feedback = field('feedback'), list = field('week');
-    const form = dialog.querySelector('form');
-    const fields = form.querySelector('fieldset');
-    const submit = form.querySelector('[type="submit"]');
-    const weekLabel = document.createElement('p');
-    let draft, busy = false, readId = 0;
-    const localClock = new Intl.DateTimeFormat(undefined, { timeZone, timeStyle:'short' });
-    const dayLabel = new Intl.DateTimeFormat(undefined, {
-      timeZone:'UTC', weekday:'long', month:'short', day:'numeric'
-    });
-    const isoDay = day => day.toISOString().slice(0, 10);
-    const current = () => dialog.open && state.session?.user?.id === userId &&
-      byId('clinic-account').value === accountId && byId('clinic-location').value === locationId;
-
-    function edit(action, kind, entry) {
-      draft = { locationId, id:entry?.id || crypto.randomUUID(), action, kind, revision:entry?.revision };
-      form.reset();
-      const adding = action === 'add';
-      const appointment = kind === 'appointment';
-      const timing = action !== 'cancel';
-      const title = adding ? (appointment ? 'Book a test appointment' : 'Block time') :
-        (timing ? 'Move ' : 'Cancel ') + (appointment ? 'appointment' : 'time block');
-      form.querySelector('legend').textContent = title + (entry ? ' · ' + entry.title : '');
-      submit.textContent = timing ? 'Save' : 'Confirm cancellation';
-      for (const [label, input, active] of [
-        ['title', 'title', adding], ['service', 'service', adding && appointment],
-        ['start', 'localStart', timing], ['minutes', 'minutes', timing]
-      ]) {
-        form.querySelector('[data-entry-' + label + ']').hidden = !active;
-        form.elements[input].disabled = !active;
-        form.elements[input].required = active;
-      }
-      form.elements.minutes.value = entry ? Math.round((Date.parse(entry.ends_at) - Date.parse(entry.starts_at)) / 60000) : 30;
-      if (entry) form.elements.localStart.value = clinicDateTimeValue(entry.starts_at, timeZone);
-      else if (isoDay(week) > today) form.elements.localStart.value = isoDay(week) + 'T10:00';
-      ++readId;
-      feedback.textContent = '';
-      list.hidden = nav.hidden = weekLabel.hidden = true;
-      form.hidden = false;
-      (adding ? form.elements.title : timing ? form.elements.localStart : submit).focus();
-    }
-
-    function showWeek() {
-      draft = undefined;
-      form.hidden = true;
-      list.hidden = nav.hidden = weekLabel.hidden = false;
-    }
-
-    async function readWeek(message) {
-      const attempt = ++readId;
-      const start = isoDay(week);
-      const days = Array.from({length:7}, (_, index) => new Date(week.getTime() + index * 86400000));
-      weekLabel.textContent = dayLabel.format(days[0]) + ' – ' + dayLabel.format(days[6]);
-      list.replaceChildren();
-      feedback.textContent = message || 'Loading week…';
-      try {
-        const entries = await request(path + '?' + new URLSearchParams({locationId, week:start}), {cache:'no-store'});
-        if (!current() || attempt !== readId) return;
-        for (const day of days) {
-          const section = document.createElement('section');
-          section.className = 'clinic-native-day';
-          const heading = document.createElement('h3');
-          heading.textContent = dayLabel.format(day);
-          section.append(heading);
-          const matching = entries.filter(entry => {
-            const entryDay = clinicDateTimeValue(entry.starts_at, timeZone).slice(0, 10);
-            return isoDay(day) === (entryDay < start ? start : entryDay);
-          });
-          if (!matching.length) {
-            const label = document.createElement('p');
-            label.textContent = 'No entries';
-            section.append(label);
-          }
-          for (const entry of matching) {
-            const row = document.createElement('article');
-            const label = document.createElement('p');
-            label.textContent = localClock.format(new Date(entry.starts_at)) + ' – ' +
-              localClock.format(new Date(entry.ends_at)) + ' · ' + entry.title + ' · ' +
-              (entry.kind === 'block' ? 'Blocked' : entry.service);
-            const actions = document.createElement('div');
-            actions.className = 'clinic-appointment-actions';
-            actions.append(channelButton('Move', () => edit('move', entry.kind, entry), true),
-              channelButton(entry.kind === 'block' ? 'Remove block' : 'Cancel appointment',
-                () => edit('cancel', entry.kind, entry), true));
-            row.append(label, actions);
-            section.append(row);
-          }
-          list.append(section);
-        }
-        feedback.textContent = message || '';
-      } catch {
-        if (current() && attempt === readId) feedback.textContent = 'Couldn’t load this week. Try Refresh week.';
-      }
-    }
-
-    function changeWeek(days) {
-      week.setUTCDate(week.getUTCDate() + days);
-      void readWeek();
-    }
-
-    nav.append(channelButton('Previous week', () => changeWeek(-7), true),
-      channelButton('Next week', () => changeWeek(7), true),
-      channelButton('Refresh week', () => readWeek(), true),
-      channelButton('Book appointment', () => edit('add', 'appointment')),
-      channelButton('Block time', () => edit('add', 'block'), true));
-    nav.after(weekLabel);
-    form.querySelector('[data-entry-back]').addEventListener('click', () => {
-      showWeek();
-      void readWeek();
-      nav.querySelector('button').focus();
-    });
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (!draft || busy || !current()) return;
-      const payload = { ...draft,
-        title:form.elements.title.value.trim(), service:form.elements.service.value.trim(),
-        localStart:form.elements.localStart.value, minutes:Number(form.elements.minutes.value) };
-      busy = fields.disabled = true;
-      feedback.textContent = 'Saving…';
-      try {
-        await request(path, {method:'POST', body:JSON.stringify(payload)});
-        if (!current()) return;
-        if (payload.action !== 'cancel') {
-          week = new Date(payload.localStart.slice(0, 10) + 'T12:00:00Z');
-          week.setUTCDate(week.getUTCDate() - (week.getUTCDay() + 6) % 7);
-        }
-        showWeek();
-        void readWeek(payload.action === 'cancel' ? 'Entry removed from the schedule.' : 'Saved to Eden Calendar.');
-        void refreshActivity(true).catch(() => {});
-        nav.querySelector('button').focus();
-      } catch (error) {
-        if (current()) feedback.textContent = error.status === 409
-          ? 'That time overlaps or the entry has changed. Choose another time or return to the week and refresh.'
-          : 'Couldn’t confirm the save. Retry the same details or return to the week to check.';
-      } finally { busy = fields.disabled = false; }
-    });
-    const close = channelButton('Close calendar', () => { if (!busy) dialog.close(); }, true);
-    dialog.append(close);
-    dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-    dialog.addEventListener('close', () => {
-      dialog.remove();
-      if (trigger.isConnected) trigger.focus({preventScroll:true});
-    }, {once:true});
-    document.body.append(dialog);
-    dialog.showModal();
-    dialog.querySelector('h2').focus();
-    void readWeek();
-  }
-
-  function renderDailyTimeFinder(scope, locationId) {
-    const existing = scope.parentElement.querySelector('.clinic-time-finder');
-    const scopeKey = [state.session?.user?.id, byId('clinic-account').value, locationId].join(':');
-    if (locationId && existing?.dataset.scope === scopeKey) return;
-    existing?.remove();
-    if (!locationId) return;
-
-    const panel = document.createElement('details');
-    panel.className = 'clinic-time-finder';
-    panel.dataset.scope = scopeKey;
-    panel.innerHTML = `<summary>Find a time</summary>
-      <p data-time-source>Eden-managed test slots · Philippine time</p>
-      <div class="clinic-time-finder-fields">
-        <label>Date<input type="date"></label>
-        <label>Time of day<select>
-          <option value="">Any time</option><option value="morning">Morning (before noon)</option>
-          <option value="afternoon">Afternoon (noon onward)</option>
-        </select></label>
-        <button type="button" class="clinic-secondary">Refresh times</button>
-      </div>
-      <p role="status"></p><div data-time-options></div>
-      <form hidden class="clinic-form clinic-time-booking">
-        <fieldset>
-          <legend>Confirm test booking</legend>
-          <p data-selected-time></p>
-          <label>Fictional patient name<input name="patientName" maxlength="80" required value="Test Patient"></label>
-          <div class="clinic-appointment-actions">
-            <button type="submit">Confirm test booking</button>
-            <button type="button" class="clinic-secondary" data-cancel-booking>Choose another time</button>
-          </div>
-        </fieldset>
-      </form><p role="status" data-booking-feedback></p>`;
-    const date = panel.querySelector('input');
-    const period = panel.querySelector('select');
-    const refresh = panel.querySelector('button');
-    const status = panel.querySelector('[role="status"]');
-    const results = panel.querySelector('[data-time-options]');
-    const form = panel.querySelector('form');
-    const fields = form.querySelector('fieldset');
-    const name = form.elements.patientName;
-    const cancel = form.querySelector('[data-cancel-booking]');
-    const submit = form.querySelector('[type="submit"]');
-    const feedback = panel.querySelector('[data-booking-feedback]');
-    function current() {
-      return panel.isConnected && scopeKey ===
-        [state.session?.user?.id, byId('clinic-account').value, byId('clinic-location').value].join(':');
-    }
-    const timeZone = 'Asia/Manila';
-    const dateKey = new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short' });
-    const hour = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hourCycle: 'h23' });
-    const clock = new Intl.DateTimeFormat(undefined, {
-      timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
-    });
-    let slots = [];
-    let terms;
-    let canBook = false;
-    let booking;
-
-    function choose(slot) {
-      if (booking || !current()) return;
-      booking = { start:slot, requestId:crypto.randomUUID(), locationId, expected:terms };
-      feedback.textContent = '';
-      form.querySelector('[data-selected-time]').textContent =
-        clock.format(new Date(slot)) + ' · Philippine time · ' + terms.service + ' · ' + terms.durationMinutes + ' minutes';
-      form.hidden = false;
-      results.hidden = true;
-      refresh.disabled = date.disabled = period.disabled = true;
-      name.focus();
-    }
-
-    function closeBooking() {
-      booking = undefined;
-      form.reset();
-      form.hidden = true;
-      results.hidden = false;
-      refresh.disabled = date.disabled = period.disabled = false;
-      name.readOnly = cancel.disabled = false;
-      submit.textContent = 'Confirm test booking';
-    }
-
-    cancel.addEventListener('click', () => {
-      closeBooking();
-      results.querySelector('button')?.focus();
-    });
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (!booking || fields.disabled || !current()) return;
-      const patientName = booking.patientName || name.value.trim();
-      if (!patientName) {
-        feedback.textContent = 'Enter a fictional patient name.';
-        name.focus();
-        return;
-      }
-      booking.patientName = patientName;
-      fields.disabled = true;
-      feedback.textContent = 'Confirming the test appointment…';
-      try {
-        const result = await request('/clinic/pilots/calendar/staff-booking', {
-          method:'POST', body:JSON.stringify(booking)
-        });
-        if (!current()) return;
-        if (result.status !== 'CONFIRMED' || result.start !== booking.start) throw Error('Missing confirmation');
-        closeBooking();
-        feedback.textContent = 'Test appointment confirmed for ' + clock.format(new Date(result.start)) + ' (Philippine time).';
-        refresh.focus();
-        await Promise.allSettled([loadTimes(), refreshActivity(true)]);
-      } catch (error) {
-        if (!current()) return;
-        if (error.status === 409) {
-          closeBooking();
-          feedback.textContent = 'That time is no longer available or the booking settings changed. Choose another opening below.';
-          refresh.focus();
-          await loadTimes();
-        } else {
-          name.readOnly = cancel.disabled = true;
-          submit.textContent = 'Retry confirmation';
-          feedback.textContent = 'The booking hasn’t been confirmed here yet. Retry to check the same appointment.';
-        }
-      } finally { fields.disabled = false; }
-    });
-    let busy = false;
-    let ready = false;
-
-    function showTimes() {
-      if (!ready) return;
-      const times = slots.filter(slot => Date.parse(slot) > Date.now() &&
-        (!date.value || dateKey.format(new Date(slot)) === date.value) &&
-        (!period.value || (Number(hour.format(new Date(slot))) < 12) === (period.value === 'morning')));
-      status.textContent = times.length ? terms.service + ' · ' + terms.durationMinutes + ' minutes · ' + times.length + (times.length === 1 ? ' opening' : ' openings') :
-        'No available times match these filters in the next seven days.';
-      function list(items) {
-        const element = document.createElement('ul');
-        for (const slot of items) {
-          const row = document.createElement('li');
-          row.textContent = clock.format(new Date(slot));
-          if (canBook) {
-            const button = channelButton('Book this time', () => choose(slot), true);
-            button.setAttribute('aria-label', 'Book ' + row.textContent + ' Philippine time');
-            row.append(' ', button);
-          }
-          element.append(row);
-        }
-        return element;
-      }
-      results.replaceChildren();
-      if (times.length) results.append(list(times.slice(0, 3)));
-      if (times.length > 3) {
-        const more = document.createElement('details');
-        const summary = document.createElement('summary');
-        summary.textContent = 'Show ' + (times.length - 3) + ' more times';
-        more.append(summary, list(times.slice(3)));
-        results.append(more);
-      }
-    }
-
-    async function loadTimes() {
-      if (busy || booking) return;
-      refresh.disabled = busy = true;
-      ready = false;
-      results.replaceChildren();
-      status.textContent = 'Checking available times…';
-      const today = dateKey.format(Date.now());
-      const lastDay = dateKey.format(Date.now() + 6 * 86400000);
-      date.min = today;
-      date.max = lastDay;
-      if (date.value && (date.value < today || date.value > lastDay)) date.value = '';
-      try {
-        const data = await request('/clinic/pilots/pearlsmile/calendar?' + new URLSearchParams({ locationId }), { cache: 'no-store' });
-        if (!current()) return;
-        slots = data.slots;
-        terms = { service:data.service, durationMinutes:data.durationMinutes, source:data.source };
-        panel.querySelector('[data-time-source]').textContent = (data.source === 'eden' ? 'Eden Calendar' :
-          'Google test calendar') + ' · Philippine time';
-        canBook = data.staffBookingAvailable === true;
-        ready = true;
-        showTimes();
-      } catch (error) {
-        if (panel.isConnected) status.textContent = 'Couldn’t check available times. Use Refresh times to try again.';
-      } finally { refresh.disabled = busy = false; }
-    }
-
-    date.addEventListener('change', showTimes);
-    period.addEventListener('change', showTimes);
-    refresh.addEventListener('click', loadTimes);
-    panel.addEventListener('toggle', () => { if (panel.open) void loadTimes(); });
-    scope.after(panel);
-  }
-
-  function clinicDateTimeValue(instant, timeZone) {
-    if (!instant || !Number.isFinite(Date.parse(instant))) return '';
-    const parts = new Intl.DateTimeFormat('en-GB-u-ca-iso8601-nu-latn', {
-      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
-    }).formatToParts(new Date(instant));
-    const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-    return values.year + '-' + values.month + '-' + values.day + 'T' + values.hour + ':' + values.minute;
-  }
-
-  function requestedAppointmentValue(requestedTime) {
-    if (typeof requestedTime !== 'string') return '';
-    const text = requestedTime.trim();
-    const iso = /^(\d{4})-(\d{2})-(\d{2})(?: at |T| )(.+)$/i.exec(text);
-    let year, month, day, weekday, time;
-    if (iso) {
-      [year, month, day] = iso.slice(1, 4).map(Number);
-      time = iso[4];
-    } else {
-      const written = /^(?:(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday),? )?(?:([A-Za-z]+) (\d{1,2})|(\d{1,2}) ([A-Za-z]+)),? (\d{4}) at (.+)$/i.exec(text);
-      if (!written) return '';
-      const [, dayName, firstMonth, firstDay, secondDay, secondMonth, yearNumber, clock] = written;
-      const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-      const monthName = (firstMonth || secondMonth).toLowerCase();
-      month = months.findIndex(name => name === monthName || name.slice(0, 3) === monthName) + 1;
-      if (!month) return '';
-      year = Number(yearNumber);
-      day = Number(firstDay || secondDay);
-      weekday = dayName;
-      time = clock;
-    }
-
-    const meridiem = /^(0?[1-9]|1[0-2])(?::([0-5]\d))?\s*([AP])\.?M\.?$/i.exec(time);
-    const military = /^([01]\d|2[0-3]):([0-5]\d)(?::00)?$/.exec(time);
-    let hours, minutes;
-    if (meridiem) {
-      hours = Number(meridiem[1]) % 12 + (meridiem[3].toUpperCase() === 'P' ? 12 : 0);
-      minutes = Number(meridiem[2] || 0);
-    } else if (military) {
-      [hours, minutes] = military.slice(1).map(Number);
-    } else if (time.toLowerCase() === 'noon') {
-      hours = 12;
-      minutes = 0;
-    } else {
-      return '';
-    }
-    const value = new Date(Date.UTC(year, month - 1, day, hours, minutes));
-    if (value.getUTCFullYear() !== year || value.getUTCMonth() + 1 !== month ||
-        value.getUTCDate() !== day || value.getUTCHours() !== hours || value.getUTCMinutes() !== minutes) return '';
-    if (weekday && weekday.toLowerCase() !== value.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }).toLowerCase()) return '';
-    return value.toISOString().slice(0, 16);
-  }
-
-  function closeManualBooking() {
-    manualBooking = undefined;
-    addBookingForm.hidden = true;
-    addBookingForm.reset();
-    for (const field of addBookingForm.elements) field.disabled = false;
-    addBookingForm.querySelector('button[type="submit"]').textContent = 'Book appointment';
-    addBookingFeedback.hidden = true;
-    addBookingButton.setAttribute('aria-expanded', 'false');
-  }
-
-  addBookingButton.addEventListener('click', () => {
-    if (manualBooking) {
-      if (!manualBooking.saving) addBookingForm.elements.patientName.focus();
-      return;
-    }
-    const accountId = byId('clinic-account').value;
-    const locationId = byId('clinic-location').value;
-    if (!accountId || !locationId) return;
-    const timeZone = clinicTimeZone(locationId);
-    manualBooking = { accountId, locationId, timeZone, id: crypto.randomUUID() };
-    addBookingResult.hidden = true;
-    setManualVisitTime();
-    byId('clinic-add-booking-zone').textContent = 'Appointment time is in ' + timeZone + '.';
-    addBookingForm.hidden = false;
-    addBookingButton.setAttribute('aria-expanded', 'true');
-    addBookingForm.elements.patientName.focus();
-  });
-
-  function setManualVisitTime() {
-    const walkin = addBookingForm.elements.entryType.value === 'walkin';
-    const time = addBookingForm.elements.appointment;
-    const localNow = clinicDateTimeValue(new Date().toISOString(), manualBooking.timeZone);
-    time.min = walkin ? '' : clinicDateTimeValue(new Date(Date.now()+60000).toISOString(),manualBooking.timeZone);
-    time.max = walkin ? localNow : '';
-    time.value = walkin ? localNow : '';
-    addBookingForm.querySelector('button[type="submit"]').textContent = walkin ? 'Record walk-in' : 'Book appointment';
-  }
-  addBookingForm.elements.entryType.addEventListener('change',setManualVisitTime);
-
-  addBookingClose.addEventListener('click', () => {
-    closeManualBooking();
-    addBookingButton.focus();
-  });
-
-  addBookingForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    const booking = manualBooking;
-    if (!booking || booking.saving) return;
-    if (booking.accountId !== byId('clinic-account').value || booking.locationId !== byId('clinic-location').value) {
-      closeManualBooking();
-      return;
-    }
-    const { patientName, service, appointment } = addBookingForm.elements;
-    const payload = {
-      p_account_id: booking.accountId, p_location_id: booking.locationId, p_submission_id: booking.id,
-      p_patient_name: patientName.value.trim(), p_service: service.value.trim(), p_local_time: appointment.value
-    };
-    const fields = [...addBookingForm.elements];
-    const save = addBookingForm.querySelector('button[type="submit"]');
-    booking.saving = true;
-    fields.forEach(field => { field.disabled = true; });
-    save.textContent = 'Booking…';
-    addBookingFeedback.hidden = true;
-    let saved = false;
-    try {
-      const walkin = addBookingForm.elements.entryType.value === 'walkin';
-      const {data:eventKey,error} = walkin ? await state.client.rpc('record_clinic_walkin',{
-        p_location:booking.locationId,p_submission:booking.id,p_name:patientName.value.trim(),p_service:service.value.trim(),
-        p_local_time:appointment.value,p_currency:booking.timeZone==='Asia/Bangkok' ? 'THB' : 'PHP'
-      }) : await state.client.rpc('create_manual_clinic_booking',payload);
-      if (manualBooking !== booking) return;
-      if (error) {
-        addBookingFeedback.textContent = ['22023', '23514'].includes(error.code) ? error.message :
-          'Could not save the booking. Try again.';
-        addBookingFeedback.hidden = false;
-        return;
-      }
-      saved = true;
-      closeManualBooking();
-      addBookingResult.textContent = walkin ? 'Walk-in recorded. You can add the amount collected or link an Eden request.' : 'Appointment booked.';
-      addBookingResult.hidden = false;
-      inboxFilter = 'booked';
-      await refreshActivity();
-      if (workspaceView === 'daily' && !openBookedActivity(eventKey)) addBookingButton.focus();
-    } catch {
-      if (saved) {
-        addBookingResult.textContent = 'Appointment booked. Refresh Daily Action to see it.';
-      } else if (manualBooking === booking) {
-        addBookingFeedback.textContent = 'Could not verify the booking. Retry this form to check.';
-        addBookingFeedback.hidden = false;
-      }
-    } finally {
-      if (manualBooking === booking) {
-        fields.forEach(field => { field.disabled = false; });
-        save.textContent = 'Book appointment';
-        booking.saving = false;
-      }
-    }
-  });
-
-  function showAppointmentEditor(event, controls, opener, action, latest) {
-    const form = document.createElement('form');
-    form.className = 'clinic-appointment-editor';
-    const help = document.createElement('p');
-    const cancelling = action === 'cancelled';
-    let input, timeZone;
-    if (cancelling) {
-      help.textContent = 'Cancel this appointment? It will remain in All activity as Cancelled.';
-    } else {
-      timeZone = clinicTimeZone(event.location_id);
-      const locationName = state.locations.find(location => location.id === event.location_id)?.name;
-      const label = document.createElement('label');
-      label.textContent = 'Appointment date and time';
-      input = document.createElement('input');
-      input.type = 'datetime-local';
-      input.required = true;
-      const previousTime = action === 'restored' ? latest?.previous_appointment_at : latest?.appointment_at;
-      const requested = action === 'booked' && requestedAppointmentValue(event.details?.requestedTime);
-      const future = requested && requested >= clinicDateTimeValue(new Date(Date.now() + 60000).toISOString(), timeZone);
-      input.value = future ? requested : clinicDateTimeValue(previousTime, timeZone);
-      label.append(input);
-      form.append(label);
-      help.textContent = 'Enter the agreed time in ' + (locationName ? locationName + ' time' : 'the clinic’s time zone') +
-        ' (' + timeZone + ').';
-      if (future) help.textContent = 'Prefilled from the request. ' + help.textContent;
-      if (action === 'restored') {
-        help.textContent = 'Check that the appointment time is still available. ' + help.textContent;
-      }
-    }
-    const errorLine = document.createElement('p');
-    errorLine.className = 'clinic-appointment-error';
-    errorLine.setAttribute('role', 'alert');
-    errorLine.hidden = true;
-    const checkAppointmentTime = () => {
-      if (!input) return true;
-      input.min = clinicDateTimeValue(new Date(Date.now() + 60000).toISOString(), timeZone);
-      const pastTime = input.value && input.value < input.min;
-      if (pastTime) errorLine.textContent = 'Choose an appointment time in the future.';
-      errorLine.hidden = !pastTime;
-      return !pastTime;
-    };
-    if (input) {
-      input.addEventListener('input', checkAppointmentTime);
-      checkAppointmentTime();
-    }
-    const group = document.createElement('div');
-    group.className = 'clinic-appointment-actions';
-    const save = document.createElement('button');
-    save.type = 'submit';
-    const saveLabel = {
-      booked: 'Book appointment', rescheduled: 'Save new time',
-      cancelled: 'Yes, cancel booking', restored: 'Confirm restoration'
-    }[action];
-    save.textContent = saveLabel;
-    const progress = document.createElement('p');
-    progress.className = 'clinic-appointment-progress';
-    progress.setAttribute('role', 'status');
-    const back = document.createElement('button');
-    back.type = 'button';
-    back.className = 'clinic-secondary';
-    back.textContent = cancelling ? 'Keep booking' : 'Close';
-    group.append(save, back);
-    form.append(help, errorLine, group, progress);
-
-    const rowButtons = [...controls.querySelectorAll('button')];
-    rowButtons.forEach(button => { button.disabled = true; });
-    back.addEventListener('click', () => {
-      form.remove();
-      rowButtons.forEach(button => { button.disabled = false; });
-      opener.focus();
-    });
-    form.addEventListener('submit', async submission => {
-      submission.preventDefault();
-      if (save.disabled || !checkAppointmentTime()) return;
-      save.disabled = back.disabled = true;
-      if (input) input.disabled = true;
-      errorLine.hidden = true;
-      save.textContent = action === 'booked' ? 'Booking…' : cancelling ? 'Cancelling…' : 'Saving…';
-      progress.textContent = cancelling ? 'Cancelling the appointment…' : 'Saving the appointment…';
-      const generation = state.generation;
-      let saved = false;
-      try {
-        const { error } = await state.client.rpc('save_clinic_appointment', {
-          p_account_id: event.account_id, p_location_id: event.location_id, p_event_key: event.event_key,
-          p_action: action, p_prior_action_at: action === 'booked' ? null : latest.created_at,
-          p_local_time: input?.value || null
-        });
-        if (generation !== state.generation) return;
-        if (error?.code === '23505') {
-          await refreshActivity();
-          status('This booking changed. Review its current status before trying again.', 'error');
-          inboxFilters.find(button => button.dataset.filter === inboxFilter)?.focus();
-          return;
-        }
-        if (error) {
-          errorLine.textContent = ['22023','23514'].includes(error.code) ? error.message : 'Could not save the booking. Try again.';
-          errorLine.hidden = false;
-          return;
-        }
-        saved = true;
-        progress.textContent = 'Saved. Updating Daily Action…';
-        const followups = await getFollowups(event.account_id, event.location_id);
-        if (generation !== state.generation) return;
-        loadedGeneration = ++state.generation;
-        state.followups = new Map(followups.map(row => [row.event_key, row]));
-        if (action === 'booked') inboxFilter = 'booked';
-        renderDailyInbox();
-        renderTodayAppointments(event.location_id);
-        status({
-          booked: 'Appointment booked.', rescheduled: 'Appointment time updated.',
-          cancelled: 'Booking cancelled.', restored: 'Booking restored.'
-        }[action], 'success');
-        if (workspaceView !== 'daily' ||
-            (!cancelling && openBookedActivity(event.event_key, event.channel === 'facebook_messenger'))) return;
-        inboxFilters.find(button => button.dataset.filter === inboxFilter)?.focus();
-      } catch {
-        errorLine.textContent = saved ? 'The change was saved. Refresh Daily Action to see it.' :
-          'Could not verify the change. Refresh Daily Action to check the appointment.';
-        errorLine.hidden = false;
-      } finally {
-        progress.textContent = '';
-        save.textContent = saved ? 'Saved' : saveLabel;
-        save.disabled = saved;
-        back.disabled = false;
-        if (input) input.disabled = saved;
-      }
-    });
-    controls.append(form);
-    (input || back).focus();
-  }
-
-  function openTeammateInvite() {
-    switchWorkspaceView('settings', true);
-    const invite = byId('clinic-team-invite');
-    const details = invite.querySelector('details');
-    details.open = true;
-    details.querySelector('input').focus({ preventScroll: true });
-    invite.scrollIntoView({ block: 'nearest' });
-  }
-
-  function assignmentOptions(latest) {
-    const userId = state.session?.user?.id;
-    const assigned = latest?.action === 'claimed';
-    const currentAssignee = assigned ? latest.actor_user_id : userId;
-    const options = [...clinicTeam].filter(([id]) => id !== currentAssignee && id !== userId);
-    if (assigned && userId && userId !== currentAssignee) options.unshift([userId, 'Me']);
-    if (assigned) options.push(['unassigned', 'Unassigned']);
-    return options;
-  }
-
-  function showAssignmentEditor(event, latest, controls, opener) {
-    const form = document.createElement('form');
-    form.className = 'clinic-appointment-editor clinic-assignment-editor';
-    const label = document.createElement('label');
-    label.textContent = 'Assign this inquiry to';
-    const select = document.createElement('select');
-    select.required = true;
-    select.add(new Option('Choose an assignee', ''));
-    const options = assignmentOptions(latest);
-    for (const [id, name] of options) {
-      const duplicate = options.some(([other, label]) => other !== id && label === name);
-      select.add(new Option(duplicate ? name + ' · ' + id.slice(-6) : name, id));
-    }
-    label.append(select);
-    const errorLine = document.createElement('p');
-    errorLine.className = 'clinic-appointment-error';
-    errorLine.setAttribute('role', 'alert');
-    errorLine.hidden = true;
-    const group = document.createElement('div');
-    group.className = 'clinic-appointment-actions';
-    const save = document.createElement('button');
-    save.type = 'submit';
-    save.textContent = 'Save assignment';
-    const back = document.createElement('button');
-    back.type = 'button';
-    back.className = 'clinic-secondary';
-    back.textContent = 'Close';
-    group.append(save, back);
-    form.append(label, errorLine, group);
-
-    const rowButtons = [...controls.querySelectorAll('button')];
-    rowButtons.forEach(button => { button.disabled = true; });
-    back.addEventListener('click', () => {
-      form.remove();
-      rowButtons.forEach(button => { button.disabled = false; });
-      opener.focus();
-    });
-    form.addEventListener('submit', async submission => {
-      submission.preventDefault();
-      const assignee = select.value;
-      const unassign = assignee === 'unassigned';
-      if (save.disabled || !options.some(([id]) => id === assignee)) return;
-      select.disabled = save.disabled = back.disabled = true;
-      errorLine.hidden = true;
-      const generation = state.generation;
-      try {
-        const { error } = await state.client.from('clinic_followup_actions').insert({
-          account_id: event.account_id, location_id: event.location_id, event_key: event.event_key,
-          actor_user_id: state.session.user.id, action: unassign ? 'reopened' : 'claimed',
-          assigned_user_id: unassign ? null : assignee, prior_action_at: latest?.created_at || null
-        });
-        if (generation !== state.generation) return;
-        if (error?.code === '23505') {
-          await refreshActivity();
-          status('This inquiry changed. Review the current assignment before trying again.', 'error');
-        } else if (error) {
-          errorLine.textContent = error.code === '42501' ?
-            'Assignment requires an owner or admin and an active teammate.' : 'Could not save the assignment. Try again.';
-          errorLine.hidden = false;
-          return;
-        } else {
-          await refreshActivity();
-          status(unassign ? 'Inquiry returned to Needs attention.' : 'Inquiry assigned.', 'success');
-        }
-        inboxFilters.find(button => button.dataset.filter === inboxFilter)?.focus();
-      } catch {
-        errorLine.textContent = 'Could not refresh assignments. Refresh the workspace before trying again.';
-        errorLine.hidden = false;
-      } finally {
-        select.disabled = save.disabled = back.disabled = false;
-      }
-    });
-    controls.append(form);
-    select.focus();
-  }
-
-  async function updateFollowup(event, action, controls) {
-    const buttons = [...controls.querySelectorAll('button')];
-    const generation = state.generation;
-    buttons.forEach(button => { button.disabled = true; });
-    try {
-      await request('/clinic/followups', { method: 'POST', body: JSON.stringify({
-        accountId: event.account_id,
-        locationId: event.location_id,
-        eventKey: event.event_key, action
-      }) });
-      if (state.generation !== generation) return;
-      await refreshActivity();
-      status({
-        claimed: 'Inquiry moved to Assigned to me. Confirm the booking after agreeing a time with the patient.',
-        handled: 'Follow-up marked handled.',
-        reopened: 'Inquiry available for follow-up.'
-      }[action], 'success');
-    } catch (error) {
-      if (state.generation !== generation) return;
-      if (error.status === 409) await refreshActivity().catch(() => {});
-      status(error.message, 'error');
-      buttons.forEach(button => { button.disabled = false; });
-    }
-  }
-
-  async function reviewCommentReply(event, opener) {
-    const generation = state.generation;
-    const path = '/clinic/comment-replies';
-    const target = { accountId: event.account_id, locationId: event.location_id, eventKey: event.event_key };
-    opener.disabled = true;
-    try {
-      const review = await request(path + '?' + new URLSearchParams(target));
-      if (generation !== state.generation || byId('clinic-comment-review')) return;
-      const dialog = document.createElement('dialog');
-      dialog.id = 'clinic-comment-review';
-      dialog.className = 'clinic-panel';
-      dialog.setAttribute('aria-labelledby', 'clinic-comment-review-title');
-      dialog.style.width = 'min(36rem, 90vw)';
-      dialog.style.overflowWrap = 'anywhere';
-      const title = document.createElement('h2');
-      title.id = 'clinic-comment-review-title';
-      title.textContent = 'Review public Facebook reply';
-      const original = document.createElement('blockquote');
-      original.textContent = review.message;
-      const form = document.createElement('form');
-      form.className = 'clinic-form';
-      const label = document.createElement('label');
-      label.textContent = 'Public reply';
-      const reply = document.createElement('textarea');
-      reply.value = event.details.publicDraft;
-      reply.rows = 4;
-      reply.maxLength = 500;
-      reply.required = true;
-      label.append(reply);
-      const help = document.createElement('p');
-      help.textContent = 'This will post as the clinic’s Facebook Page. Keep personal details private and leave the tracking code in the reply to track bookings.';
-      const actions = document.createElement('div');
-      actions.className = 'clinic-toolbar';
-      const cancel = document.createElement('button');
-      cancel.type = 'button';
-      cancel.className = 'clinic-secondary';
-      cancel.textContent = 'Cancel';
-      const publish = document.createElement('button');
-      publish.type = 'submit';
-      publish.textContent = 'Publish on Facebook';
-      cancel.addEventListener('click', () => dialog.close());
-      dialog.addEventListener('cancel', e => { if (publish.disabled) e.preventDefault(); });
-      dialog.addEventListener('close', () => dialog.remove(), { once: true });
-      form.addEventListener('submit', async e => {
-        e.preventDefault();
-        if (publish.disabled || !reply.value.trim()) return;
-        publish.disabled = cancel.disabled = reply.disabled = true;
-        let message, kind;
-        try {
-          const result = await request(path, { method: 'POST', body: JSON.stringify({
-            ...target, version: review.version, message: reply.value.trim()
-          }) });
-          kind = result.status === 'published' ? 'success' : 'error';
-          message = kind === 'success' ? 'Reply published on Facebook.' :
-            'Facebook did not confirm publication. Open the comment to check before replying again.';
-        } catch (error) {
-          message = error.message;
-          kind = 'error';
-        }
-        dialog.close();
-        if (generation === state.generation) {
-          await refreshActivity().catch(() => {});
-          status(message, kind);
-        }
-      });
-      actions.append(cancel, publish);
-      form.append(label, help, actions);
-      dialog.append(title, original, form);
-      document.body.append(dialog);
-      dialog.showModal();
-      reply.focus();
-    } catch (error) {
-      if (generation === state.generation) status(error.message, 'error');
-    } finally {
-      opener.disabled = false;
-    }
-  }
-
-  function renderCommentPilot(inbox) {
-    const postId = inbox.find(event => /^\d{5,30}_\d{5,30}$/.test(event.details?.commentPilotPostId || ''))
-      ?.details.commentPilotPostId;
-    commentPilotPanel.hidden = !postId;
-    commentPilotPanel.replaceChildren();
-    if (!postId) return;
-
-    const [pageId, storyId] = postId.split('_');
-    const events = inbox.filter(event => event.details?.commentPilotPostId === postId);
-    const drafts = events.filter(event => event.kind === 'comment.draft');
-    const published = drafts.filter(event => event.status === 'published');
-    const canPublish = commentPilotPublishAvailable && canManageClinic;
-    const messages = events.filter(event => event.kind === 'comment.messenger_started');
-    const bookings = events.filter(event => event.kind === 'booking.requested');
-    const confirmed = bookings.filter(event => state.followups.get(event.event_key)?.action === 'booked');
-    const title = document.createElement('h3');
-    title.textContent = 'Facebook comment pilot';
-    const totals = document.createElement('p');
-    totals.textContent = `Drafts ${drafts.length} · Published ${published.length} · Tagged Messenger conversations ${messages.length} · Booking requests ${bookings.length} · Confirmed ${confirmed.length}`;
-    const help = document.createElement('p');
-    help.textContent = 'Counts cover the latest 100 inbox items for this location. ' + (canPublish ?
-      'Review and edit each draft before publishing as the clinic’s Page.' :
-      'Review the original comment, then copy and post any reply you approve in Facebook.');
-    commentPilotPanel.append(title, totals, help);
-
-    for (const event of drafts) {
-      const { commentId, publicDraft } = event.details;
-      if (!/^\d{5,30}(?:_\d{5,30})?$/.test(commentId || '') || typeof publicDraft !== 'string') continue;
-      const url = new URL('https://www.facebook.com/permalink.php');
-      url.search = new URLSearchParams({ id: pageId, story_fbid: storyId, comment_id: commentId.split('_').at(-1) });
-      const card = document.createElement('article');
-      card.className = 'clinic-event';
-      const draft = document.createElement('p');
-      draft.textContent = event.details.approvedReply || publicDraft;
-      const link = document.createElement('a');
-      link.href = url.href;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = 'Open comment in Facebook';
-      const copy = document.createElement('button');
-      copy.type = 'button';
-      copy.className = 'clinic-secondary';
-      copy.textContent = 'Copy draft';
-      copy.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(publicDraft);
-          copy.textContent = 'Draft copied';
-        } catch {
-          copy.textContent = 'Select and copy the draft text';
-        }
-      });
-      const actions = document.createElement('div');
-      actions.className = 'clinic-toolbar';
-      actions.append(link);
-      if (event.status === 'staff_review' && canPublish) {
-        const review = document.createElement('button');
-        review.type = 'button';
-        review.className = 'clinic-secondary';
-        review.textContent = 'Review and publish';
-        review.addEventListener('click', () => reviewCommentReply(event, review));
-        actions.append(review);
-      } else if (event.status === 'staff_review') {
-        actions.append(copy);
-      } else {
-        const result = document.createElement('small');
-        result.textContent = event.status === 'published' ? 'Published on Facebook' :
-          'Publication unconfirmed. Check the comment on Facebook before replying again.';
-        actions.append(result);
-      }
-      card.append(draft, actions);
-      commentPilotPanel.append(card);
-    }
-  }
-
-  async function getFollowups(accountId, locationId) {
-    const { data, error } = await state.client.from('clinic_followup_states')
-      .select('event_key,action,recorded_action,actor_user_id,created_at,appointment_at,previous_appointment_at')
-      .eq('account_id', accountId).eq('location_id', locationId);
-    if (error) throw Error('Could not load booking activity. Please refresh.');
-    return data;
-  }
-
-  function refreshActivity(quiet = false) {
-    if (quiet) return loadActivity(true, state.generation);
-    const generation = ++state.generation;
-    return workspaceLoad(generation, () => loadActivity(false, generation));
-  }
-
-  async function loadActivity(quiet, generation) {
-    if (!quiet) {
-      commentPilotPanel.hidden = true;
-      clearOwnerOverview();
-    }
-    const accountId = byId('clinic-account').value;
-    const locationId = byId('clinic-location').value;
-    if (!accountId || !locationId) {
-      byId('clinic-overview-revenue').textContent = 'No clinic location is available.';
-      return;
-    }
-    if (quiet) void refreshSupportAlerts(locationId, generation);
-    const activityQuery = '?accountId=' + encodeURIComponent(accountId) + '&locationId=' + encodeURIComponent(locationId);
-    const [bookings, inbox, followups, connections, team, currency] = await timedRead(Promise.all([
-      request('/clinic/bookings' + activityQuery), request('/clinic/inbox' + activityQuery + '&limit=100'),
-      getFollowups(accountId, locationId),
-      quiet ? null : request('/clinic/connections' + activityQuery),
-      quiet ? null : state.client.rpc('list_clinic_team', { p_account_id: accountId })
-        .then(({ data, error }) => error ? null : data || [], () => null),
-      quiet ? null : state.client.rpc('clinic_visit_currency', {p_location: locationId})
-        .then(({data,error}) => error ? '' : data, () => '')
-    ]));
-    if (generation !== state.generation) return;
-    const keys = [...new Set([...inbox, ...bookings].map(item => item.event_key).filter(key => key && followups.some(f => f.event_key === key && f.action === 'booked')))];
-    const visitPages = await timedRead(Promise.all(Array.from({length:Math.ceil(keys.length / 25)}, (_, i) =>
-      state.client.from('clinic_visit_completions').select('event_key,eden_event_key,amount_minor,currency,revision,receipt_ref')
-        .eq('location_id',locationId).in('event_key',keys.slice(i*25,i*25+25)))));
-    if (generation !== state.generation || (quiet && !canRefreshInbox())) return;
-    visitRecordsAvailable = visitPages.every(page => !page.error);
-    const visits = visitPages.flatMap(page => page.data || []);
-    const date = new Date().toLocaleDateString('en-CA', { timeZone: clinicTimeZone(locationId) });
-    const signature = JSON.stringify([accountId, locationId, date, inbox, bookings, followups, visits, visitRecordsAvailable, followups.filter(f => f.appointment_at && Date.parse(f.appointment_at)<=Date.now()).length]);
-    if (quiet && inboxSignature === signature) return;
-    state.followups = new Map(followups.map(row => [row.event_key, row]));
-    clinicVisits = new Map(visits.map(visit => [visit.event_key, visit]));
-    if (!quiet) {
-      const timezone = clinicTimeZone(locationId);
-      state.visitCurrency = currency;
-      if (operationsAvailable && isClinicOwner && workspaceViews.ownerSupport.dataset.location !== locationId) {
-        workspaceViews.ownerSupport.dataset.location = locationId;
-        const panel = ClinicOperations.owner(state.client,locationId,facts=>{
-          if (byId('clinic-location').value!==locationId) return;
-          clinicFactsRequest=undefined;
-          const messenger=selectedMessengerGuide();
-          if (messenger) {
-            messenger.facts=facts;
-            renderChannels();
-            renderMessengerGuide({resetFacts:true});
-          }
-        }, target => {
-          if (target === 'staff_alert') {
-            switchWorkspaceView('settings',true);
-            focusProfileControl(alertEmailInput);
-          } else {
-            switchWorkspaceView('profile',true);
-            byId('clinic-profile-'+target)?.click();
-          }
-        });
-        panel.addEventListener('eden-support-reviewed', () => void refreshSupportAlerts());
-        workspaceViews.ownerSupport.replaceChildren(panel);
-      } else if (!operationsAvailable || !isClinicOwner) {
-        delete workspaceViews.ownerSupport.dataset.location;
-        workspaceViews.ownerSupport.replaceChildren();
-      }
-      void refreshSupportAlerts(locationId, generation);
-      ClinicRescue.pending({client:state.client,locationId,timezone,candidates:()=>dailyEvents,refresh:()=>refreshActivity()});
-      ClinicRescue.attributionReviews({client:state.client,locationId,timezone});
-      const clinicName = state.locations.find(l=>l.id===locationId)?.name || '';
-      const openReportHere = openRequestedReport && canManageClinic &&
-        (!query.has('location') || query.get('location')===locationId);
-      openRequestedReport = false;
-      byId('clinic-revenue-location').textContent = canManageClinic ? clinicName : '';
-      ClinicRescue.reports({client:state.client,locationId,clinicName,manager:canManageClinic,owner:isClinicOwner,operationsAvailable,email:state.session?.user.email,
-        timezone,reportId:openReportHere && query.get('location')===locationId ? query.get('report') : null});
-      publishedWebsite = false;
-      state.connections = connections;
-      if (canManageClinic) {
-        overviewLocation = {accountId,locationId};
-        byId('clinic-overview-location').textContent = state.locations.find(row=>row.id===locationId)?.name || '';
-        const reportLink = byId('clinic-overview-open-report');
-        workspaceViews.links.overview.href = '/clinic/?' + new URLSearchParams({view:'overview',account:accountId,location:locationId});
-        workspaceViews.links.revenue.href = '/clinic/?' + new URLSearchParams({view:'revenue',account:accountId,location:locationId});
-        reportLink.href = workspaceViews.links.revenue.href;
-        reportLink.hidden = false;
-      }
-      switchWorkspaceView(openReportHere ? 'revenue' : workspaceView);
-      clinicTeamAvailable = team !== null;
-      clinicTeam = new Map((team || []).map(row => [row.user_id, row.display_name]));
-      pearlPilotLink.hidden = locationId !== 'b865c71a-e9f1-4b09-acb5-0b5043ab4307';
-      pearlCalendarPilotLink.hidden = !window.edenClinicPreview ||
-        !state.locations.some(location => location.id === locationId && location.name === 'Test Location');
-      pearlPatientPilot.hidden = pearlCalendarPilotLink.hidden;
-      if (pearlPatientPilot.hidden) {
-        pearlPatientLinkField.hidden = true;
-        pearlPatientLinkField.value = '';
-        pearlPatientLinkStatus.textContent = '';
-      }
-      renderChannels();
-      renderCommentPilot(inbox);
-      const website = connections.find(row => row.channel === 'website_chat');
-      if (!window.edenClinicPreview && (!website || ['requested', 'verifying'].includes(website.status))) {
-        void checkWebsitePublication(accountId, locationId, generation);
-      }
-    }
-    renderDailyWork(inbox, bookings, locationId);
-    guideInbox = inbox;
-    if (!quiet) renderMessengerGuide();
-    inboxSignature = signature;
-    loadedGeneration = generation;
-    if (!quiet) status('Workspace loaded for ' + state.locations.find(row => row.id === locationId)?.name + '.', 'success', true);
-  }
-
-  function showAlertEmailStatus(message = '', kind = 'info') {
-    if (!alertEmailStatus) {
-      if (message) status(message, kind);
-      return;
-    }
-    alertEmailStatus.className = message ? 'clinic-status' : '';
-    alertEmailStatus.dataset.kind = kind;
-    alertEmailStatus.textContent = message;
-  }
-
-  function loadAlertEmail() {
-    if (!alertEmailForm) return;
-    const location = state.locations.find(row => row.id === byId('clinic-location').value);
-    alertEmailForm.hidden = !staffEmailAvailable || !canManageClinic || !location;
-    const note = byId('clinic-settings-alert-note');
-    note.hidden = !canManageClinic || !alertEmailForm.hidden;
-    byId('clinic-settings-alerts').hidden = !canManageClinic;
-    alertEmailInput.value = location?.alert_email || '';
-    showAlertEmailStatus();
-  }
-
-  alertEmailInput?.addEventListener('input', () => showAlertEmailStatus());
-  alertEmailForm?.addEventListener('submit', async event => {
-    event.preventDefault();
-    const accountId = byId('clinic-account').value;
-    const locationId = byId('clinic-location').value;
-    const alertEmail = alertEmailInput.value.trim() || null;
-    const button = alertEmailForm.querySelector('button');
-    if (button.disabled) return;
-    const isCurrentLocation = () => byId('clinic-account').value === accountId &&
-      byId('clinic-location').value === locationId;
-    button.disabled = true;
-    alertEmailInput.disabled = true;
-    button.textContent = 'Saving…';
-    showAlertEmailStatus('Saving staff alert email…');
-    try {
-      const { data, error } = await state.client.from('clinic_locations')
-        .update({ alert_email: alertEmail }).eq('account_id', accountId).eq('id', locationId)
-        .select('id,alert_email').maybeSingle();
-      if (error || !data) throw Error('Could not save the staff alert email. Check the address and your workspace access.');
-      const location = state.locations.find(row => row.id === data.id);
-      if (location) location.alert_email = data.alert_email;
-      if (isCurrentLocation()) {
-        showAlertEmailStatus(alertEmail ? 'Staff alert email saved.' : 'Staff email alerts turned off for this location.', 'success');
-      }
-    } catch (error) {
-      if (isCurrentLocation()) showAlertEmailStatus(error.message, 'error');
-    } finally {
-      button.textContent = 'Save email';
-      button.disabled = false;
-      alertEmailInput.disabled = false;
-    }
-  });
-
-  function canRefreshInbox() {
-    return state.session && !document.hidden && !daily.hidden &&
-      loadedGeneration === state.generation && !document.querySelector('.clinic-appointment-editor:not([hidden])');
-  }
-
-  async function pollInbox() {
-    if (backgroundRefresh || !canRefreshInbox()) return;
-    if (workspaceView!=='daily' && Date.now()-lastInboxPoll<30000) return;
-    lastInboxPoll = Date.now();
-    backgroundRefresh = true;
-    try {
-      await refreshActivity(true);
-    } catch { /* The next refresh will retry without interrupting staff. */ }
-    finally { backgroundRefresh = false; }
-  }
-
-  window.setInterval(pollInbox, 12000);
-  window.addEventListener('focus', pollInbox);
-  document.addEventListener('visibilitychange', pollInbox);
-
-  async function checkWebsitePublication(accountId, locationId, generation) {
-    try {
-      const {data} = await state.client.auth.getSession();
-      if (!data?.session || generation !== state.generation) return;
-      const response = await fetch(setupOrigin + '/api/assistants/workspace-status', {
-        method:'POST', cache:'no-store', redirect:'error', signal:AbortSignal.timeout(12000),
-        headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},
-        body:JSON.stringify({accountId,locationId})
-      });
-      if (!response.ok || (await response.json()).published !== true) return;
-      if (generation !== state.generation || accountId !== byId('clinic-account').value ||
-          locationId !== byId('clinic-location').value) return;
-      publishedWebsite = true;
-      renderChannels(channelSteps.filter(step => step.channel === 'website_chat'));
-    } catch { /* Keep the saved inbox status when publication cannot be verified. */ }
-  }
-
-  async function openWebsiteSetup(button, feedback = (message, kind) => channelFeedback('website_chat',message,kind)) {
-    if (window.edenClinicPreview) {
-      feedback('Open Website Chat setup from your live Clinic Workspace.', 'info');
-      return;
-    }
-    const userId = state.session?.user?.id;
-    const accountId = byId('clinic-account').value;
-    const locationId = byId('clinic-location').value;
-    const current = () => state.session?.user?.id === userId &&
-      byId('clinic-account').value === accountId && byId('clinic-location').value === locationId;
-    if (!userId || !canManageClinic || !accountId || !locationId) {
-      feedback('Sign in as an owner or admin and choose a clinic location.','error');
-      return;
-    }
-    button.disabled = true;
-    feedback('Opening the AI receptionist editor…');
-    try {
-      const {data:auth, error} = await state.client.auth.getSession();
-      if (error || !auth?.session?.access_token || auth.session.user?.id !== userId) {
-        throw Error('Your session has expired. Sign in to Workspace again.');
-      }
-      if (!current()) return;
-      const response = await fetch(setupOrigin + '/api/assistants/workspace-link', {
-        method:'POST', cache:'no-store', redirect:'error', signal:AbortSignal.timeout(20000),
-        headers:{Authorization:'Bearer '+auth.session.access_token,'Content-Type':'application/json'},
-        body:JSON.stringify({accountId,locationId})
-      });
-      const data = await response.json().catch(()=>null);
-      if (response.status===503) throw Error('The AI receptionist editor is temporarily unavailable. Try again in a moment. If it keeps happening, contact Eden Support.');
-      if (!response.ok) throw Error(data?.error || 'The setup service did not respond. Try again.');
-      const destination = new URL(data?.url || '',setupOrigin);
-      if (destination.origin!==setupOrigin || destination.pathname!=='/assistant-setup/' ||
-          destination.username || destination.password || destination.search!=='?workspace=1' ||
-          !/^#workspace=[a-f0-9]{48}$/.test(destination.hash)) {
-        throw Error('The private setup link could not be verified. Try again.');
-      }
-      if (current()) {
-        feedback('Taking you to the AI receptionist editor…');
-        window.location.assign(destination.href);
-      }
-    } catch (error) {
-      if (current()) feedback(
-        error.name==='TimeoutError'?'Setup took too long to open. Try again.':
-          error instanceof TypeError?'Could not reach private setup. Try again.':error.message,'error');
-    } finally { button.disabled = false; }
-  }
-
-  async function requestConnection(channel, button) {
-    const accountId = byId('clinic-account').value;
-    const locationId = byId('clinic-location').value;
-    const isCurrentLocation = () => state.session && accountId===byId('clinic-account').value &&
-      locationId===byId('clinic-location').value;
-    button.disabled = true;
-    channelFeedback(channel,'Saving your setup request…');
-    try {
-      await request('/clinic/connections',{method:'POST',body:JSON.stringify({accountId,locationId,channel})});
-      if (!isCurrentLocation()) return;
-      await refreshActivity();
-      if (isCurrentLocation()) channelFeedback(channel,channel==='ai_phone'
-        ?'Phone setup started. Check here for your forwarding number.'
-        :'Request saved for this location.','success');
-    } catch (error) {
-      if (isCurrentLocation()) channelFeedback(channel,error.message,'error');
-    } finally { button.disabled = false; }
-  }
-
-  async function checkPhoneSetup(button) {
-    const accountId = byId('clinic-account').value;
-    const locationId = byId('clinic-location').value;
-    const current = () => state.session && accountId===byId('clinic-account').value &&
-      locationId===byId('clinic-location').value;
-    const checkingTest = button.textContent === 'Check test call';
-    button.disabled = true;
-    channelFeedback('ai_phone','Checking phone setup…');
-    try {
-      await refreshActivity();
-      if (!current()) return;
-      const phone = state.connections.find(row=>row.channel==='ai_phone');
-      if (phone?.status==='connected') channelFeedback('ai_phone','Call received. The line is connected.','success');
-      else if (phone?.status==='verifying' && phone.forwarding_number)
-        channelFeedback('ai_phone',checkingTest?'No completed test call yet. Give it a moment after hanging up, then check again.':'Your forwarding number is ready. Follow the test steps above.');
-      else if (phone?.status==='action_required' || phone?.status==='disconnected')
-        channelFeedback('ai_phone','This phone connection needs attention.','error');
-      else channelFeedback('ai_phone','Your forwarding number is still pending.');
-    } catch (error) {
-      if (current()) channelFeedback('ai_phone',error.message,'error');
-    } finally { button.disabled = false; }
-  }
-
-  async function checkMessenger(button, setup) {
-    button.disabled = true;
-    try {
-      await refreshActivity();
-      const connected = state.connections.some(row => row.channel === 'facebook_messenger' && row.status === 'connected');
-      const message = setup?.calendarTest
-        ? connected ? 'Messenger connected. After you confirm a test booking, check Daily Action.'
-          : 'Waiting for a Messenger reply. Send “Start a new test booking” to the connected Facebook Page.'
-        : connected ? 'Messenger connected. Check Needs attention for the test inquiry.'
-          : 'Waiting for a test inquiry and a reply. Try sending “I’d like to book a consultation next Tuesday afternoon.”';
-      status(message, connected ? 'success' : 'info');
-    } catch (error) { status(error.message, 'error'); }
-    finally { button.disabled = false; }
-  }
-
-  async function finishGoogleCalendar() {
-    const response = googleReturn;
-    googleReturn = null;
-    let saved;
-    try {
-      saved = JSON.parse(sessionStorage.getItem(googleStorageKey));
-      sessionStorage.removeItem(googleStorageKey);
-    } catch {}
-    if (!saved || saved.state !== response.state || saved.userId !== state.session?.user?.id) {
-      return 'Google sign-in expired. Start again from booking setup.';
-    }
-    initialSelection = { accountId:saved.accountId, locationId:saved.locationId, channel:'facebook_messenger' };
-    if (!response.code) return 'Google access was not granted. You can try again from booking setup.';
-    try {
-      const result = await request('/clinic/pilots/calendar/google/finish', {
-        method:'POST', body:JSON.stringify({ locationId:saved.locationId, ...response })
-      });
-      googleSelection = { ...result, userId:saved.userId, locationId:saved.locationId };
-    } catch {
-      return 'Couldn’t verify Google Calendar access. Try again from booking setup.';
-    }
-  }
-
-  function googleCalendarChooser(accountId, locationId) {
-    const path = '/clinic/pilots/calendar/google';
-    const userId = state.session?.user?.id;
-    const panel = document.createElement('div');
-    panel.hidden = true;
-    const statusLine = document.createElement('p');
-    statusLine.setAttribute('role', 'status');
-    const actions = document.createElement('div');
-    actions.className = 'clinic-appointment-actions';
-    panel.append(statusLine, actions);
-    const current = () => state.session?.user?.id === userId &&
-      byId('clinic-account').value === accountId && byId('clinic-location').value === locationId;
-    const post = (action, fields = {}) => request(path + '/' + action, {
-      method:'POST', body:JSON.stringify({ locationId, ...fields })
-    });
-    function show(calendar) {
-      panel.hidden = false;
-      statusLine.textContent = calendar
-        ? 'Google Calendar verified · ' + calendar.name + (calendar.timeZone ? ' · ' + calendar.timeZone : '') +
-          '. Active booking schedule is shown in Booking settings.'
-        : 'Connect a Google Calendar to verify access.';
-      const connect = channelButton(calendar ? 'Choose a different Google Calendar' : 'Connect Google Calendar', async button => {
-        button.disabled = true;
-        try {
-          const result = await post('start');
-          if (!current()) return;
-          sessionStorage.setItem(googleStorageKey, JSON.stringify({state:result.state, accountId, locationId, userId}));
-          location.assign(result.url);
-        } catch {
-          if (current()) statusLine.textContent = 'Couldn’t start Google sign-in. Try again.';
-        } finally { button.disabled = false; }
-      }, true);
-      actions.replaceChildren(connect);
-    }
-    const pending = googleSelection?.locationId === locationId && googleSelection.userId === userId && googleSelection;
-    if (pending && pending.calendars.length) {
-      panel.hidden = false;
-      statusLine.textContent = 'Choose the Google Calendar your clinic uses for appointments.';
-      const label = document.createElement('label');
-      const select = document.createElement('select');
-      label.append('Clinic calendar ', select);
-      const prompt = document.createElement('option');
-      prompt.value = '';
-      prompt.textContent = 'Choose a calendar';
-      select.append(prompt);
-      for (const calendar of pending.calendars) {
-        const option = document.createElement('option');
-        option.value = calendar.id;
-        option.textContent = calendar.name + (calendar.timeZone ? ' · ' + calendar.timeZone : '');
-        select.append(option);
-      }
-      const save = channelButton('Verify calendar', async button => {
-        if (!select.value || !current()) return;
-        button.disabled = select.disabled = true;
-        try {
-          const calendar = await post('select', { selection:pending.selection, calendarId:select.value });
-          if (googleSelection === pending) googleSelection = null;
-          if (current()) show(calendar);
-        } catch {
-          statusLine.textContent = 'Couldn’t verify that calendar. Check your access or reconnect Google.';
-        } finally { button.disabled = select.disabled = false; }
-      });
-      actions.append(label, save, channelButton('Reconnect Google', () => {
-        if (googleSelection === pending) googleSelection = null;
-        show(null);
-        actions.querySelector('button').focus();
-      }, true));
-    } else if (pending) {
-      show(null);
-      statusLine.textContent = 'No writable calendars were found for this Google account. Connect an account that can edit the clinic calendar.';
-    } else {
-      void request(path + '?' + new URLSearchParams({locationId})).then(result => {
-        if (current() && result.enabled) show(result.calendar);
-      }).catch(() => {});
-    }
-    return panel;
-  }
-
-  function bookingSetup({ accountId, locationId, clinicName, pageUrl }, facebookApproved) {
-    const guide = document.createElement('section');
-    guide.className = 'clinic-booking-guide';
-    guide.innerHTML = `<h3>Set up automatic booking</h3>
-      <p>Try a fictional appointment before using this setup with patients.</p>
-      <ol class="clinic-booking-steps">
-        <li><h4>Review your Page and calendar</h4><p data-booking-page></p><p data-booking-calendar></p></li>
-        <li><h4>Decide what Eden can book</h4><div data-booking-settings></div></li>
-        <li><h4>Try a booking in Messenger</h4><p data-booking-instructions></p>
-          <div class="clinic-appointment-actions" data-booking-actions></div>
-          <div role="status" data-booking-result></div>
-        </li>
-      </ol>`;
-    const field = name => guide.querySelector('[data-booking-' + name + ']');
-    const calendarLabel = field('calendar');
-    const actions = field('actions');
-    const receipt = field('result');
-    const query = new URLSearchParams({ accountId, locationId });
-    const testKey = 'eden-booking-test:' + accountId + ':' + locationId;
-    const clock = new Intl.DateTimeFormat(undefined, {
-      dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila'
-    });
-    field('page').textContent = (clinicName || 'Your Facebook Page') +
-      (facebookApproved ? ' · Facebook access approved' : ' · Connect Facebook above');
-    calendarLabel.textContent = 'Open Booking settings to see the assigned test calendar and preview its availability.';
-    field('calendar').after(googleCalendarChooser(accountId, locationId));
-    field('settings').append(bookingSettingsPanel(locationId, name => {
-      calendarLabel.textContent = name + ' · Philippine time';
-    }, clock));
-    if (!facebookApproved || !pageUrl) {
-      field('instructions').textContent = 'Approve Facebook access to start this test.';
-      return guide;
-    }
-    field('instructions').textContent = 'Open Messenger and send “Start a new test booking”. Choose a day and time, then reply Yes when Eden asks you to confirm.';
-    const open = document.createElement('a');
-    open.href = pageUrl;
-    open.target = '_blank';
-    open.rel = 'noopener noreferrer';
-    open.textContent = 'Open Messenger test';
-    let startedAt = Number(sessionStorage.getItem(testKey));
-    open.addEventListener('click', () => {
-      startedAt = Date.now();
-      sessionStorage.setItem(testKey, String(startedAt));
-      receipt.textContent = 'After Messenger confirms, come back and click Check test booking.';
-    });
-    const check = channelButton('Check test booking', async button => {
-      if (!startedAt) {
-        receipt.textContent = 'Use Open Messenger test to start a new test first.';
-        return;
-      }
-      button.disabled = true;
-      receipt.textContent = 'Checking for your test booking…';
-      try {
-        const events = await request('/clinic/inbox?' + query + '&limit=100', { cache: 'no-store' });
-        const booking = events.find(event => event.location_id === locationId &&
-          event.channel === 'facebook_messenger' && event.kind === 'booking.updated' &&
-          event.status === 'CONFIRMED' && event.details?.demo === true &&
-          (event.details.calendarEventId || event.details.nativeCalendar) && Number.isFinite(Date.parse(event.details.appointmentAt)) &&
-          Date.parse(event.occurred_at) >= startedAt);
-        if (!booking) {
-          receipt.textContent = 'Waiting for a confirmed test booking. Reply Yes in Messenger, then check again.';
-          return;
-        }
-        const title = document.createElement('p');
-        title.textContent = 'Test booking confirmed · ' + clock.format(new Date(booking.details.appointmentAt)) + ' (Philippine time)';
-        const checks = document.createElement('ul');
-        for (const label of [booking.details.nativeCalendar ? 'Appointment saved in Eden Calendar' :
-          'Google Calendar accepted the appointment', 'Booking recorded in Daily Action']) {
-          const item = document.createElement('li');
-          item.textContent = label;
-          checks.append(item);
-        }
-        const daily = channelButton('Open booked appointments', () => openInboxFilter('booked'), true);
-        receipt.replaceChildren(title, checks, daily);
-      } catch (error) { receipt.textContent = error.message; }
-      finally { button.disabled = false; }
-    }, true);
-    const testUrl = new URL('/pearlsmile-cebu/', location.origin);
-    testUrl.search = new URLSearchParams({ 'calendar-pilot': '1', locationId });
-    testUrl.hash = 'pearlsmile-reception-chat-2026';
-    const websiteTest = document.createElement('a');
-    websiteTest.href = testUrl.href;
-    websiteTest.target = '_blank';
-    websiteTest.rel = 'noopener noreferrer';
-    websiteTest.textContent = 'Open website booking test';
-    actions.append(open, check, websiteTest);
-    return guide;
-  }
-
-  function bookingSettingsPanel(locationId, showCalendar, clock) {
-    const panel = document.createElement('details');
-    panel.className = 'clinic-booking-settings';
-    panel.innerHTML = `<summary>Booking settings</summary>
-      <form class="clinic-form">
-        <fieldset disabled>
-          <label>Service<input name="service" maxlength="80" required></label>
-          <fieldset class="clinic-booking-days"><legend>Booking days</legend>
-            ${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((day,i)=>
-              '<label><input type="checkbox" name="weekdays" value="'+i+'">'+day+'</label>').join('')}
-          </fieldset>
-          <div class="clinic-booking-fields">
-            <label>Opens<input type="time" name="opensAt" required></label>
-            <label>Closes<input type="time" name="closesAt" required></label>
-            <label>Break starts (optional)<input type="time" name="breakStartsAt"></label>
-            <label>Break ends (optional)<input type="time" name="breakEndsAt"></label>
-            <label>Duration (minutes)<input type="number" name="durationMinutes" min="15" max="180" required></label>
-            <label>Minimum notice (minutes)<input type="number" name="minimumNoticeMinutes" min="0" max="1440" required></label>
-          </div>
-          <button type="submit">Save booking settings</button>
-        </fieldset>
-        <p role="status"></p>
-      </form>
-      <div class="clinic-booking-availability" role="status"></div>`;
-    const form = panel.querySelector('form');
-    const fields = form.querySelector('fieldset');
-    const feedback = form.querySelector('[role="status"]');
-    const availability = panel.querySelector('.clinic-booking-availability');
-    const query = new URLSearchParams({ locationId });
-    async function previewTimes() {
-      availability.textContent = 'Checking the next available times…';
-      try {
-        const { slots } = await request('/clinic/pilots/pearlsmile/calendar?' + query);
-        if (!slots.length) {
-          availability.textContent = 'No bookable times in the next seven days. Review your booking settings and calendar.';
-          return;
-        }
-        const label = document.createElement('p');
-        label.textContent = 'Next available times · Philippine time';
-        const list = document.createElement('ul');
-        for (const slot of slots.slice(0, 3)) {
-          const time = document.createElement('li');
-          time.textContent = clock.format(new Date(slot));
-          list.append(time);
-        }
-        availability.replaceChildren(label, list);
-      } catch {
-        availability.textContent = 'Couldn’t check Google Calendar. Reopen Booking settings to try again.';
-      }
-    }
-    const schedule = document.createElement('div');
-    schedule.hidden = true;
-    form.before(schedule);
-
-    function showSchedule(source) {
-      schedule.replaceChildren();
-      schedule.hidden = false;
-      const description = document.createElement('p');
-      description.textContent = source === 'eden' ? 'Active schedule · Eden Calendar. Use Daily Action to manage appointments and blocks.' :
-        'Active schedule · Assigned Google test calendar.';
-      schedule.append(description);
-      if (source === 'eden') return;
-      const prompt = document.createElement('details');
-      const title = document.createElement('summary');
-      title.textContent = 'Use Eden Calendar instead';
-      const note = document.createElement('p');
-      note.textContent = 'This switches this staging location to Eden Calendar for staff, Messenger, and website bookings. Existing Google bookings won’t move over. Add any appointments and blocks you want Eden to respect before switching. This pilot switches in one direction.';
-      const activate = channelButton('Confirm switch to Eden Calendar', async button => {
-        button.disabled = true;
-        try {
-          await request('/clinic/pilots/calendar/use-eden', {
-            method:'POST', body:JSON.stringify({ locationId, acknowledgeExistingBookings:true })
-          });
-          showCalendar('Eden Calendar');
-          showSchedule('eden');
-          await previewTimes();
-        } catch (error) {
-          feedback.textContent = error.status === 409
-            ? 'A Google reservation still needs to finish. Check the pending booking before switching.'
-            : 'Couldn’t switch schedules. Try again.';
-        } finally { button.disabled = false; }
-      }, true);
-      prompt.append(title, note, activate);
-      schedule.append(prompt);
-    }
-
-    let loaded = false;
-    let loading = false;
-    panel.addEventListener('toggle', async () => {
-      if (!panel.open || loading || (fields.disabled && loaded)) return;
-      loading = true;
-      if (loaded) {
-        try { await previewTimes(); } finally { loading = false; }
-        return;
-      }
-      feedback.textContent = 'Loading booking settings…';
-      try {
-        const { rules, calendarName, source, canChooseEden } = await request('/clinic/pilots/calendar/settings?' + query);
-        showCalendar(calendarName);
-        if (canChooseEden) showSchedule(source);
-        for (const [name,value] of Object.entries(rules)) {
-          if (name === 'weekdays') {
-            for (const input of form.querySelectorAll('[name="weekdays"]')) input.checked = value.includes(Number(input.value));
-          } else if (form.elements[name]) form.elements[name].value = value;
-        }
-        loaded = true;
-        feedback.textContent = '';
-        await previewTimes();
-        fields.disabled = false;
-      } catch (error) { feedback.textContent = error.message; }
-      finally { loading = false; }
-    });
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      const values = new FormData(form);
-      const rules = Object.fromEntries(values);
-      rules.weekdays = values.getAll('weekdays').map(Number);
-      rules.durationMinutes = Number(rules.durationMinutes);
-      rules.minimumNoticeMinutes = Number(rules.minimumNoticeMinutes);
-      fields.disabled = true;
-      feedback.textContent = 'Saving booking settings…';
-      try {
-        await request('/clinic/pilots/calendar/settings', { method: 'PUT', body: JSON.stringify({ locationId, rules }) });
-        feedback.textContent = 'Booking settings saved.';
-        await previewTimes();
-      } catch (error) { feedback.textContent = error.message; }
-      finally { fields.disabled = false; }
-    });
-    return panel;
-  }
-
-  async function startMessenger(button, { accountId, locationId }) {
-    button.disabled = true;
-    try {
-      const result = await request('/clinic/messenger/start', {
-        method: 'POST', body: JSON.stringify({ accountId, locationId })
-      });
-      if (!state.session || byId('clinic-account').value !== accountId || byId('clinic-location').value !== locationId) {
-        button.disabled = false;
-        return;
-      }
-      if (result.status === 'verifying' || result.status === 'connected') {
-        await refreshActivity();
-        if (state.session && byId('clinic-account').value === accountId && byId('clinic-location').value === locationId) {
-          channelFeedback('facebook_messenger', result.status === 'connected' ? 'Messenger is connected.' :
-            'Page verified. Send a private test message to finish connecting.', 'success');
-        }
-        button.disabled = false;
-        return;
-      }
-      const url = new URL(result.url);
-      if (url.origin !== 'https://www.facebook.com') throw Error('Facebook sign-in link is unavailable.');
-      sessionStorage.setItem(messengerStorageKey, JSON.stringify({ state: result.state, accountId, locationId }));
-      location.assign(url.href);
-    } catch (error) {
-      if (selectedMessengerGuide()?.locationId === locationId) messengerGuideStatus(error.message, 'error');
-      else status(error.message, 'error');
-      button.disabled = false;
-    }
-  }
-
-  async function finishMessenger() {
-    if (!messengerReturn) return;
-    const { state: returnedState, code } = messengerReturn;
-    messengerReturn = null;
-    const saved = sessionStorage.getItem(messengerStorageKey);
-    sessionStorage.removeItem(messengerStorageKey);
-    const expected = saved?.startsWith('{') ? JSON.parse(saved) : { ...legacyMessengerConnect, state: saved };
-    if (!expected.accountId || !expected.locationId || expected.state !== returnedState) {
-      throw Error('Messenger sign-in expired. Return to the Facebook connection step to try again.');
-    }
-    const { accountId, locationId } = expected;
-    let result;
-    try {
-      if (!code) throw Error('Messenger authorization was cancelled. You can connect again when ready.');
-      result = await request('/clinic/messenger/finish', {
-        method: 'POST', body: JSON.stringify({ accountId, locationId, code, state: returnedState })
-      });
-    } catch (error) {
-      await refreshAccounts(accountId, locationId);
-      focusSetupChannel({ accountId, locationId, channel: 'facebook_messenger' });
-      throw error;
-    }
-    if (result.status === 'choose_page') {
-      messengerPageChoice = { accountId, locationId, userId: state.session.user.id,
-        choiceId: result.choiceId, pages: result.pages };
-      await refreshAccounts(accountId, locationId);
-      focusSetupChannel({ accountId, locationId, channel:'facebook_messenger' });
-      byId('clinic-messenger-page-choice').querySelector('select')?.focus();
-      return;
-    }
-    await refreshAccounts(accountId, locationId);
-    byId('clinic-location').value = locationId;
-    loadAlertEmail();
-    await refreshActivity();
-    const calendarTest = messengerSetups.some(setup => setup.locationId === locationId && setup.calendarTest);
-    status(result.status === 'connected' ? 'Messenger reconnected.' :
-      'Facebook approved. Send a private test message to confirm delivery.', 'success');
-    if (calendarTest || !guide.hidden) {
-      switchWorkspaceView('setup');
-      channelSteps.find(step=>step.channel==='facebook_messenger').panel.open = true;
-      if (!calendarTest) byId('clinic-messenger-test-help').focus();
-    }
-  }
-
-  function focusSetupChannel(selection) {
-    if (!channels.has(selection?.channel) ||
-        (selection.accountId && byId('clinic-account').value !== selection.accountId) ||
-        (selection.locationId && byId('clinic-location').value !== selection.locationId)) return;
-    if (byId('clinic-location').value) {
-      switchWorkspaceView('setup');
-      channelSteps.find(step=>step.channel===selection.channel)?.link.click();
-    }
-  }
-
-  async function acceptWorkspaceInvite() {
-    if (!/^[a-f0-9]{64}$/.test(pendingInvite || '')) return null;
-    if (!acceptingInvite) {
-      const token = pendingInvite;
-      const userId = state.session.user.id;
-      acceptingInvite = (async () => {
-        const {data, error} = await state.client.rpc('accept_clinic_workspace_invite', {p_token:token});
-        if (state.session?.user?.id !== userId) return null;
-        if (error) {
-          throw Object.assign(Error(error.message || 'Could not open the clinic invitation.'), {
-            inviteRejected: error.code === '22023'
-          });
-        }
-        pendingInvite = null;
-        sessionStorage.removeItem(invitationKey);
-        return data;
-      })().finally(() => { acceptingInvite = null; });
-    }
-    return acceptingInvite;
-  }
-
-  byId('clinic-invite-form').onsubmit = async event => {
-    event.preventDefault();
-    if (!isClinicOwner) return;
-    const form = event.target, button = form.querySelector('button'), note = byId('clinic-invite-status');
-    if (button.disabled) return;
-    const accountId = byId('clinic-account').value, locationId = byId('clinic-location').value;
-    const userId = state.session?.user?.id;
-    const current = () => state.session?.user?.id === userId &&
-      byId('clinic-account').value === accountId && byId('clinic-location').value === locationId;
-    const fields = new FormData(form);
-    button.disabled = true;
-    show('clinic-invite-link', false);
-    byId('clinic-invite-url').value = '';
-    note.textContent = 'Creating invitation…';
-    try {
-      const {data, error} = await state.client.rpc('create_clinic_workspace_invite', {
-        p_account_id: accountId, p_location_id: locationId, p_email: fields.get('email'),
-        // The invitation RPC still requires a legacy setup channel. Accepted invites open Daily Action.
-        p_role: fields.get('role'), p_channel: 'website_chat'
-      });
-      if (error) throw Error(error.message || 'Could not create the invitation.');
-      if (!/^[a-f0-9]{64}$/.test(data || '')) throw Error('The invitation could not be verified.');
-      if (current()) {
-        byId('clinic-invite-url').value = location.origin + '/clinic/#clinic-invite=' + data;
-        show('clinic-invite-link', true);
-        note.textContent = 'Send the link to the address entered above. Your teammate should use that address to sign in to Workspace.';
-      }
-    } catch (error) {
-      if (current()) note.textContent = error.message;
-    } finally { button.disabled = false; }
-  };
-
-  byId('clinic-invite-copy').onclick = async () => {
-    const input = byId('clinic-invite-url');
-    if (!input.value) return;
-    try {
-      await navigator.clipboard.writeText(input.value);
-      byId('clinic-invite-status').textContent = 'Invitation link copied.';
-    } catch {
-      input.focus();
-      input.select();
-    }
-  };
-
-  const signInForm = byId('clinic-signin-form');
-  const codeForm = byId('clinic-code-form');
-  const emailInput = byId('clinic-email');
-  const codeInput = byId('clinic-code');
-  const sendButton = signInForm.querySelector('button');
-  const verifyButton = codeForm.querySelector('button');
-
-  const setSignInBusy = busy => {
-    sendButton.disabled = busy;
-    verifyButton.disabled = busy;
-  };
-
-  async function authenticated(session) {
-    state.session = session;
-    operationsAvailable = false;
-    workspaceViews.operatorPanel.hidden = true;
-    workspaceViews.operatorPanel.replaceChildren();
-    workspaceViews.ownerSupport.replaceChildren();
-    delete workspaceViews.ownerSupport.dataset.location;
-    clearOwnerOverview();
-    clearRevenueView();
-    daily.hidden = true;
-    show('clinic-create', false);
-    renderWorkspaceHero(Boolean(session));
-    if (session) codeForm.reset();
-    show('clinic-signin', !session);
-    show('clinic-authenticated', Boolean(session));
-    document.body.classList.toggle('clinic-workspace-signed-in', Boolean(session));
-    if (!session && alertAudio?.state==='running') void alertAudio.suspend().catch(()=>{});
-    if (!session) {
-      const sound = byId('clinic-alert-sound');
-      sound.setAttribute('aria-pressed','false');
-      sound.textContent = 'Enable alert sound';
-    }
-    byId('clinic-settings-identity').textContent = session ? 'Signed in as ' + (session.user?.email || 'clinic member') : '';
-    clearWorkspaceAlerts();
-    if (!session) {
-      ++state.generation;
-      workspaceLoadFailed = false;
-      rejectedAccessToken = undefined;
-      state.accounts = [];
-      state.locations = [];
-      show('clinic-dashboard', false);
-      inboxSignature = undefined;
-      publishedWebsite = false;
-      guide.hidden = true;
-      hideChannelSetup();
-      guideLocation = null;
-      setupTest = null;
-      show('clinic-team-invite', false);
-      status(pendingInvite ? 'Sign in with the work email that received the invitation.' : 'Sign in to create or open your workspace.');
-      return;
-    }
-    status('Opening your clinic…');
-    byId('clinic-identity').textContent = 'Signed in as ' + (session.user?.email || 'clinic member');
-    try {
-      const googleError = googleReturn && await finishGoogleCalendar();
-      if (messengerReturn) await finishMessenger();
-      else {
-        const invitation = await acceptWorkspaceInvite();
-        if (state.session?.user?.id !== session.user?.id) return;
-        const selection = invitation || initialSelection;
-        await refreshAccounts(invitation?.accountId || testReturn?.accountId || selection?.accountId,
-          invitation?.locationId || testReturn?.locationId || selection?.locationId);
-        if (state.session?.user?.id !== session.user?.id) return;
-        const staffDefault = state.locations.length > 0 && !canManageClinic && !query.has('view') &&
-          !selection?.channel && !testReturn;
-        if (invitation || staffDefault) openDailyWork();
-        else if (['overview','profile','settings'].includes(requestedView) && !selection?.channel && !testReturn) {
-          switchWorkspaceView(requestedView,!canManageClinic);
-        } else focusSetupChannel(selection);
-        if (state.locations.length) initialSelection = null;
-        if (googleError) status(googleError, 'error');
-        if (!invitation && testReturn && setupTest?.testId === testReturn.testId && !guide.hidden) {
-          switchWorkspaceView('setup');
-          channelSteps.find(step=>step.channel==='facebook_messenger').panel.open = true;
-          byId('clinic-messenger-test-help').focus();
-          await checkSetupReply();
-        }
-      }
-    } catch (error) {
-      if (state.session?.user?.id !== session.user?.id) return;
-      if (error.inviteRejected) {
-        if (!state.accounts.length) await refreshAccounts().catch(() => {});
-        showInviteAccountError(session.user?.email);
-      } else if (!workspaceLoadFailed) status(error.message, 'error');
-    }
-  }
-
-  function showInviteAccountError(email) {
-    const account = email || 'your current Workspace account';
-    status('This invitation couldn’t be accepted while you’re signed in as ' + account +
-      '. Switch accounts and sign in with the address the clinic owner entered. If that address still gets this message, request a fresh invitation.', 'error');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'clinic-invite-switch';
-    button.textContent = 'Switch account';
-    button.addEventListener('click', async () => {
-      if (button.disabled) return;
-      button.disabled = true;
-      try {
-        const { error } = await state.client.auth.signOut({ scope: 'local' });
-        if (error) throw error;
-        clearOwnerSetup();
-        emailInput.value = '';
-        codeForm.reset();
-        await authenticated(null);
-        emailInput.focus();
-      } catch (error) {
-        status(error.message || 'Could not switch accounts. Please try signing out.', 'error');
-      } finally {
-        button.disabled = false;
-      }
-    });
-    byId('clinic-status').append(button);
-  }
-
-  signInForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (sendButton.disabled) return;
-    const email = emailInput.value.trim();
-    setSignInBusy(true);
-    try {
-      const { error } = await state.client.auth.signInWithOtp({ email,
-        options: { emailRedirectTo: location.origin + '/clinic/' + (testReturn ? location.search : '') } });
-      if (error) throw error;
-      codeForm.reset();
-      status('Sign-in email sent to ' + email + '. Enter the code below.', 'success');
-      codeInput.focus();
-    } catch (error) {
-      status(error.code === 'over_email_send_rate_limit' || /email rate limit/i.test(error.message)
-        ? 'The sign-in email limit has been reached. Use an unused sign-in link or try again later.'
-        : error.message, 'error');
-    }
-    finally { setSignInBusy(false); }
-  });
-
-  codeForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (verifyButton.disabled || !emailInput.reportValidity()) return;
-    setSignInBusy(true);
-    try {
-      const { data, error } = await state.client.auth.verifyOtp({
-        email: emailInput.value.trim(), token: codeInput.value, type: 'email'
-      });
-      if (error) throw error;
-      if (!data.session) throw Error('Sign-in could not be completed. Request a new email and try again.');
-      if (data.session.access_token !== state.session?.access_token) await authenticated(data.session);
-    } catch (error) {
-      status(error.code === 'otp_expired' ? 'This code is invalid or expired. Try again or request a new email.' : error.message, 'error');
-    } finally { setSignInBusy(false); }
-  });
-  byId('clinic-create-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const button = event.target.querySelector('button'); button.disabled = true;
-    const data = new FormData(event.target);
-    try {
-      const accountId = await request('/clinic/onboard', { method: 'POST', body: JSON.stringify({
-        accountName: data.get('accountName'), locationName: data.get('locationName')
-      }) });
-      await refreshAccounts(accountId);
-      focusSetupChannel(initialSelection);
-      initialSelection = null;
-      status('Your workspace was created. Channel requests need verification before going live.', 'success');
-    } catch (error) { status(error.message, 'error'); }
-    finally { button.disabled = false; }
-  });
-  byId('clinic-signout').addEventListener('click', async () => {
-    closeManualBooking();
-    addBookingResult.hidden = true;
-    try { await state.client.auth.signOut(); clearOwnerSetup(); await authenticated(null); }
-    catch (error) { status(error.message, 'error'); }
-  });
-  byId('clinic-account').addEventListener('change', () => {
-    workspaceViews.ownerSupport.replaceChildren();
-    delete workspaceViews.ownerSupport.dataset.location;
-    clearWorkspaceAlerts();
-    clearOwnerOverview();
-    clearRevenueView();
-    closeManualBooking();
-    addBookingResult.hidden = true;
-    daily.hidden = true;
-    updateHeroAction();
-    commentPilotPanel.hidden = true;
-    refreshLocations().catch(() => {});
-  });
-  byId('clinic-location').addEventListener('change', () => {
-    workspaceViews.ownerSupport.replaceChildren();
-    delete workspaceViews.ownerSupport.dataset.location;
-    clearWorkspaceAlerts();
-    clearRevenueView();
-    closeManualBooking();
-    addBookingResult.hidden = true;
-    daily.hidden = true;
-    updateHeroAction();
-    guide.hidden = true;
-    hideChannelSetup();
-    show('clinic-invite-link', false);
-    byId('clinic-invite-url').value = '';
-    byId('clinic-invite-status').textContent = '';
-    loadAlertEmail();
-    refreshActivity().catch(() => {});
-  });
-  function recoverWorkspace(force = false) {
-    if (reconnecting || initializing) return reconnecting || initializing;
-    if (!state.session) return workspaceLoadFailed ? initializeWorkspace() : undefined;
-    const user = state.session.user?.id;
-    const generation = state.generation;
-    const current = () => state.session?.user?.id === user && state.generation === generation;
-    const refreshButton = byId('clinic-refresh');
-    refreshButton.disabled = true;
-    reconnecting = (async () => {
-      try {
-        const auth = state.client.auth;
-        let {data, error} = await timedRead(auth.getSession());
-        if (!current()) return;
-        if (error) throw error;
-        if (data.session?.user?.id === user && data.session.access_token === rejectedAccessToken) {
-          ({data, error} = await timedRead(auth.refreshSession()));
-          if (!current()) return;
-          if (error) throw error;
-        }
-        const session = data.session;
-        if (!session || session.user?.id !== user) {
-          await authenticated(session);
-          return;
-        }
-        state.session = session;
-        rejectedAccessToken = undefined;
-        if (initialSelection && workspaceLoadFailed) await authenticated(session);
-        else if (force || workspaceLoadFailed) await refreshAccounts().catch(() => {});
-        else if (workspaceView === 'overview') loadOwnerRevenue();
-        else void pollInbox();
-      } catch (error) {
-        if (current()) showWorkspaceLoadError(error);
-      } finally {
-        refreshButton.disabled = false;
-        reconnecting = undefined;
-      }
-    })();
-    return reconnecting;
-  }
-
-  byId('clinic-refresh').addEventListener('click', () => recoverWorkspace(true));
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      hiddenAt = Date.now();
-      return;
-    }
-    const wasIdle = hiddenAt !== null && Date.now() - hiddenAt >= 60000;
-    hiddenAt = null;
-    if (wasIdle || workspaceLoadFailed) void recoverWorkspace();
-  });
-  window.addEventListener('online', () => {
-    if (!document.hidden && workspaceLoadFailed) void recoverWorkspace();
-  });
-  window.addEventListener('pageshow', event => {
-    if (event.persisted) void recoverWorkspace();
-  });
-
-  function initializeWorkspace() {
-    if (!initializing) initializing = loadInitialSession().finally(() => { initializing = undefined; });
-    return initializing;
-  }
-
-  async function loadInitialSession() {
-    try {
-      const earlyConfig = window.edenClinicConfigRequest;
-      delete window.edenClinicConfigRequest;
-      const response = await timedRead(earlyConfig ?? fetch(API + '/clinic/public-config', {
-        cache: 'no-store'
-      }));
-      if (!response?.ok) throw Error('Workspace configuration is unavailable.');
-      const config = await response.json();
-      if (!config.supabaseUrl || !config.publishableKey) throw Error('Clinic sign-in is not activated yet. Please check back soon.');
-      if (!window.supabase?.createClient) throw Error('Sign-in could not load. Please refresh the page.');
-      staffEmailAvailable = config.staffEmailAvailable === true;
-      messengerSetupAvailable = config.messengerSetupAvailable === true;
-      commentPilotPublishAvailable = config.commentPilotPublishAvailable === true;
-      legacyMessengerConnect = config.messengerConnect;
-      state.client ||= window.supabase.createClient(config.supabaseUrl, config.publishableKey);
-      status('Checking your sign-in…');
-      const { data, error } = await timedRead(state.client.auth.getSession());
-      if (error) throw error;
-      state.client.auth.onAuthStateChange((_event, session) => {
-        setTimeout(() => {
-          if (session?.access_token === state.session?.access_token) return;
-          if (session && state.session && session.user?.id === state.session.user?.id) {
-            state.session = session;
-            if (workspaceLoadFailed && !document.hidden) void recoverWorkspace();
-          } else void authenticated(session);
-        }, 0);
-      });
-      await authenticated(data.session);
-    } catch (error) { showWorkspaceLoadError(error, () => initializeWorkspace()); }
-  }
-
-  void initializeWorkspace();
-})();
+      if (index >= 0) inboxPa
