@@ -77,3 +77,19 @@ test('test preparation retries transport failures once and stops when the worksp
   await retry(async () => { ++attempts; throw Error('Failed to fetch'); }, () => false);
   assert.equal(attempts, 4);
 });
+
+test('test history is scoped to the clinic Page and a retest needs its own reply', () => {
+  const helpers = extract('isMessengerSetupSample', 'hasMessengerFacts');
+  const setup = { selfService: true, testPassed: true, accountId: 'a', locationId: 'l', pageUrl: 'https://www.facebook.com/12345' };
+  const room = vm.createContext({ selectedMessengerGuide: () => setup, setupTest: { testId: 'new' }, guideInbox: [] });
+  const evaluate = source => vm.runInContext(source, room);
+  evaluate(helpers);
+  const sample = (id, pageId = '12345', location_id = 'l') => ({
+    channel: 'facebook_messenger', account_id: 'a', location_id,
+    details: { demo: true, messengerSetupTestId: id, pageId }
+  });
+  room.guideInbox = [sample('new', '67890'), sample('new', '12345', 'other'), sample('old')];
+  assert.equal(evaluate('messengerTestComplete()'), false);
+  room.guideInbox.unshift(sample('new'));
+  assert.equal(evaluate('messengerTestComplete()'), true);
+});

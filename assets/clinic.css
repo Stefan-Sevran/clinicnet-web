@@ -724,6 +724,7 @@ body[data-page="clinic"]:has(:is(#clinic-daily, #clinic-revenue-view):not([hidde
 :is(#clinic-daily, #clinic-revenue-view) .clinic-event-status { color: var(--clinic-work-muted); background: #eef0f5; }
 #clinic-daily .clinic-event-status[data-status="attention"] { color: var(--clinic-work-violet); background: var(--clinic-work-tint); }
 .clinic-inbox-controls, .clinic-inbox-more > div { display: flex; flex-wrap: wrap; gap: .5rem; align-items: start; }
+.clinic-inbox-more-row { flex-basis: 100%; }
 .clinic-inbox-controls .clinic-followup-button { margin: 0; }
 .clinic-inbox-controls .clinic-appointment-editor { flex: 1 0 100%; }
 .clinic-inbox-detail, .clinic-inbox-more, .clinic-daily-review details { min-width: 0; }

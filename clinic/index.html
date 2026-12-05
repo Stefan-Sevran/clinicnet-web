@@ -20,7 +20,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <link rel="icon" type="image/png" href="/assets/clinicnet-favicon.png?v=brand-3">
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="stylesheet" href="/assets/desktop-navigation.css">
-<link rel="stylesheet" href="/assets/clinic.css?v=messenger-setup-polish-1">
+<link rel="stylesheet" href="/assets/clinic.css?v=messenger-test-followup-1">
 <link rel="stylesheet" href="/assets/ask-eden.css?v=feedback-2">
 <link rel="stylesheet" href="/assets/brand-actions.css?v=1">
 <script src="/assets/navigation.js?v=2"></script>
@@ -30,7 +30,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script defer src="/assets/clinic-rescue.js?v=1"></script>
 <script defer src="/assets/clinic-operations.js?v=3"></script>
-<script defer src="/assets/clinic.js?v=messenger-setup-polish-1"></script>
+<script defer src="/assets/clinic.js?v=messenger-test-followup-1"></script>
 </head><body data-page="clinic" data-header="visible" data-footer="visible">
 <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="ecn-site-header">
@@ -176,8 +176,10 @@ fetchpriority="high"
           <li>
             <h3>Confirm clinic facts</h3>
             <p id="clinic-messenger-facts-help">Use the information you already give to patients. Eden uses these details when it replies on Messenger.</p>
-            <button id="clinic-messenger-profile-facts" type="button" class="clinic-secondary" hidden>Edit Messenger facts in Clinic Profile</button>
-            <button id="clinic-messenger-edit-facts" type="button" aria-controls="clinic-messenger-facts" aria-expanded="false" class="clinic-secondary" hidden>Review Messenger setup details</button>
+            <div class="clinic-messenger-actions">
+              <button id="clinic-messenger-profile-facts" type="button" class="clinic-secondary" hidden>Edit Messenger facts in Clinic Profile</button>
+              <button id="clinic-messenger-edit-facts" type="button" aria-controls="clinic-messenger-facts" aria-expanded="false" class="clinic-secondary" hidden>Review Messenger setup details</button>
+            </div>
             <form id="clinic-messenger-facts" class="clinic-form clinic-messenger-facts" hidden>
               <label>Services and prices <textarea name="services" maxlength="900" required placeholder="e.g. Dental cleaning from ₱1,500. Staff confirm all other prices."></textarea></label>
               <label>Price currency

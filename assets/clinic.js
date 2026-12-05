@@ -163,7 +163,7 @@
   let clinicVisits = new Map();
   let visitRecordsAvailable = false;
 
-  const setupChannelLabels = { website_chat: 'Website Chat', facebook_messenger: 'Facebook Messenger', ai_phone: 'AI Phone' };
+  const setupChannelLabels = { website_chat: 'AI Receptionist Chat', facebook_messenger: 'AI Facebook Messenger', ai_phone: 'AI Phone' };
   const bookingSourceLabels = { ...setupChannelLabels, staff_booking: 'Booked by staff' };
   const channelNav = byId('clinic-channel-setup');
   workspaceHero.after(channelNav);
@@ -443,14 +443,21 @@
       Boolean(event.details.messengerSetupTestId);
   }
 
+  function latestMessengerSetupTest(inbox, setup, testId) {
+    if (!setup) return;
+    return inbox.find(event => isMessengerSetupSample(event) &&
+      event.account_id === setup.accountId && event.location_id === setup.locationId &&
+      (!testId || event.details.messengerSetupTestId === testId) &&
+      (!setup.pageUrl || setup.pageUrl.endsWith('/' + event.details.pageId)));
+  }
+
   function receivedSetupTest() {
-    return guideInbox.find(event => isMessengerSetupSample(event) &&
-      (!setupTest || event.details.messengerSetupTestId === setupTest.testId));
+    return latestMessengerSetupTest(guideInbox, selectedMessengerGuide(), setupTest?.testId);
   }
 
   function messengerTestComplete() {
     const setup = selectedMessengerGuide();
-    if (setup?.selfService) return setup.testPassed;
+    if (setup?.selfService) return setup.testPassed && (!setupTest || Boolean(receivedSetupTest()));
     return state.connections.some(row => row.channel === 'facebook_messenger' && row.status === 'connected') &&
       Boolean(receivedSetupTest());
   }
@@ -530,7 +537,9 @@
     show('clinic-messenger-connected-status', selfService && authorized && !connected);
     const ready = authorized && factsReady;
     const steps = messengerSteps;
-    const activeStep = selfService ? messengerOnboardingStep(setup) : 0;
+    const test = ready ? receivedSetupTest() : null;
+    const waiting = Boolean(ready && setupTest && !test && (!setupTest.expiresAt || setupTest.expiresAt > Date.now()));
+    const activeStep = selfService ? (waiting && !connected ? 3 : messengerOnboardingStep(setup)) : 0;
     if (messengerStepList.dataset.selfService !== String(selfService)) {
       messengerStepList.dataset.selfService = String(selfService);
       const launchStep = byId('clinic-messenger-launch-step');
@@ -573,10 +582,8 @@
       badge.textContent = label;
       badge.dataset.connected = String(done);
     }
-    const test = ready ? receivedSetupTest() : null;
-    const complete = selfService ? setup.testPassed : connected && Boolean(test);
+    const complete = selfService ? setup.testPassed && (!setupTest || Boolean(test)) : connected && Boolean(test);
     const expired = setupTest?.expiresAt && setupTest.expiresAt <= Date.now();
-    const waiting = ready && setupTest && !complete && (Boolean(test) || !expired);
     const canSend = waiting && !test && setupTest.message;
     const opened = waiting && setupTest.opened;
     show('clinic-messenger-import', draft && !importedLocation && (!activeStep || activeStep === 2));
@@ -630,7 +637,9 @@
     let instruction = authorized
       ? (selfService ? 'Prepare a private test message to check delivery.' : 'Confirm your clinic facts to start the private reply test.')
       : selfService ? 'Connect Facebook to start the private test.' : 'Confirm your clinic facts and connect Facebook to start the test.';
-    if (selfService && complete && !connected) {
+    if (selfService && complete && setupTest && connected) {
+      instruction = 'The new test passed. Patient replies are on.';
+    } else if (selfService && complete && !connected) {
       instruction = 'Test passed. Eden’s reply and the test inquiry were recorded. Confirm your clinic facts and turn on patient replies when ready.';
     } else if (selfService && complete) {
       instruction = 'Patient replies are on.';
@@ -652,7 +661,8 @@
     show('clinic-messenger-test-retry-send', canSend && chatUrl && setup.pageUrl);
     const start = byId('clinic-messenger-start-test');
     show(start.id, ready && (complete || (!test && !waiting)));
-    start.textContent = complete ? 'Run another test' : selfService ? 'Start test booking' : 'Prepare a test message';
+    start.textContent = (selfService && setup.testPassed) || complete ? 'Run another test'
+      : selfService ? 'Start test booking' : 'Prepare a test message';
     start.classList.toggle('clinic-secondary', complete);
     show('clinic-messenger-test-page', chatUrl && (!selfService || !opened));
     show('clinic-messenger-test-page-fallback', canSend && !chatUrl && setup.pageUrl);
@@ -931,7 +941,7 @@
   });
   async function checkSetupReply() {
     const attempt = setupTest;
-    if ((!attempt?.opened && !receivedSetupTest()) || guide.hidden || checkingTest || messengerTestComplete()) return;
+    if ((!attempt?.opened && !receivedSetupTest()) || guide.hidden || checkingTest) return;
     const button = byId('clinic-messenger-check-test');
     checkingTest = true;
     button.disabled = true;
@@ -943,9 +953,10 @@
         if (selectedMessengerGuide() !== setup) return;
         const selected = updated.find(item => item.locationId === setup.locationId && item.selfService);
         if (selected) Object.assign(setup, selected);
-        renderMessengerGuide();
       }
       await refreshActivity(true);
+      renderChannels(channelSteps.filter(step => step.channel === 'facebook_messenger'));
+      renderMessengerGuide();
       if (attempt !== setupTest || guide.hidden) return;
       if (messengerTestComplete()) {
         messengerGuideStatus();
@@ -1967,6 +1978,9 @@
       setup.accountId === byId('clinic-account').value && setup.locationId === byId('clinic-location').value);
     const guided = messengerSetup && Object.hasOwn(messengerSetup,'facts');
     const nextMessengerStep = messengerSetup?.selfService && messengerOnboardingStep(messengerSetup);
+    if (messengerSetup?.selfServiceStatus === 'connected') {
+      return { messengerSetup, guided, stage: 'connected', label: 'Patient replies on' };
+    }
     if (nextMessengerStep) return {
       messengerSetup, guided, stage: 'messenger_setup',
       label: ['','Connect your Page','Clinic details needed','Ready to test','Test passed'][nextMessengerStep]
@@ -2149,7 +2163,10 @@
       const {messengerSetup, guided, label, stage} = channelPresentation(channel,connection);
       const connected = stage === 'connected';
       badge.textContent = label;
-      const updatedAt = new Date(connection?.updated_at || '');
+      const sample = latestMessengerSetupTest(guideInbox, messengerSetup);
+      const newestUpdate = Math.max(...[connection?.updated_at, messengerSetup?.updatedAt, sample?.occurred_at]
+        .map(Date.parse).filter(Number.isFinite));
+      const updatedAt = new Date(newestUpdate);
       updated.hidden = !Number.isFinite(updatedAt.getTime());
       updated.textContent = updated.hidden ? '' : 'Updated '+updatedAt.toLocaleDateString(undefined,{timeZone:clinicTimeZone(byId('clinic-location').value)});
       badge.title = updated.textContent;
@@ -2455,6 +2472,11 @@
           line.textContent = 'Topics · ' + additionalTopics.join(', ');
           details.append(line);
         }
+        if (event.details?.bookingFor) {
+          const patient = document.createElement('p');
+          patient.textContent = 'For the visitor’s ' + event.details.bookingFor;
+          details.append(patient);
+        }
         if (event.details?.requestedTime) {
           const timing = document.createElement('small');
           timing.textContent = 'Requested time · ' + event.details.requestedTime;
@@ -2534,7 +2556,7 @@
           const controls = document.createElement('div');
           controls.className = 'clinic-inbox-controls';
           const more = document.createElement('details');
-          more.className = 'clinic-inbox-more';
+          more.className = 'clinic-inbox-more clinic-inbox-more-row';
           more.open = previous?.querySelector('.clinic-inbox-more')?.open || false;
           const moreLabel = document.createElement('summary');
           moreLabel.textContent = 'More actions';
@@ -2554,7 +2576,7 @@
               else if (action === 'invite') openTeammateInvite();
               else updateFollowup(event, action, controls);
             });
-            (primary ? controls : secondary).append(button);
+            (primary || actions.length <= 2 ? controls : secondary).append(button);
           }
           if (secondary.childElementCount) controls.append(more);
           row.append(controls);
@@ -3745,6 +3767,8 @@
     if (quiet && inboxSignature === signature) return;
     state.followups = new Map(followups.map(row => [row.event_key, row]));
     clinicVisits = new Map(visits.map(visit => [visit.event_key, visit]));
+    const priorTestKey = latestMessengerSetupTest(guideInbox, selectedMessengerGuide())?.event_key;
+    guideInbox = inbox;
     if (!quiet) {
       const timezone = clinicTimeZone(locationId);
       state.visitCurrency = currency;
@@ -3815,8 +3839,9 @@
       }
     }
     renderDailyWork(inbox, bookings, locationId);
-    guideInbox = inbox;
-    if (!quiet) renderMessengerGuide();
+    const testChanged = priorTestKey !== latestMessengerSetupTest(guideInbox, selectedMessengerGuide())?.event_key;
+    if (quiet && testChanged) renderChannels(channelSteps.filter(step => step.channel === 'facebook_messenger'));
+    if (!quiet || testChanged) renderMessengerGuide();
     inboxSignature = signature;
     loadedGeneration = generation;
     if (!quiet) status('Workspace loaded for ' + state.locations.find(row => row.id === locationId)?.name + '.', 'success', true);
