@@ -2278,16 +2278,26 @@
     return link;
   }
 
-  function messengerConfirmation(event, latest, messengerLink, previousPanel) {
+  function messengerConfirmation(event, latest, messengerLink, previousPanel, visit) {
     if (event.channel !== 'facebook_messenger' || event.details?.demo === true ||
         latest?.action !== 'booked' || latest.recorded_action === 'cancelled' ||
         !Number.isFinite(Date.parse(latest.appointment_at))) return null;
 
     const href = messengerLink?.href || '';
     const timeUntil = Date.parse(latest.appointment_at) - Date.now();
-    const reminderDue = timeUntil > 0 && timeUntil <= 24 * 60 * 60 * 1000;
-    if (previousPanel?.dataset.appointmentAt === latest.appointment_at && previousPanel.dataset.messengerHref === href &&
-        previousPanel.dataset.reminderDue === String(reminderDue)) {
+    const reminderDue = timeUntil > 0 && timeUntil <= 48 * 60 * 60 * 1000;
+    const version = Date.parse(latest.created_at);
+    const reference = /^[a-f0-9]{64}$/.test(event.event_key) && Number.isFinite(version)
+      ? event.event_key.slice(0, 12) + '-' + version : '';
+    const plansToAttend = event.details?.attendanceAcknowledgment?.version === version;
+    const privateFeedback = event.details?.privateVisitFeedback?.version === version
+      ? event.details.privateVisitFeedback.score : null;
+    const completedAgo = Date.now() - Date.parse(visit?.completed_at);
+    const feedbackDue = Boolean(reference && !privateFeedback && Date.parse(visit?.appointment_at) === Date.parse(latest.appointment_at) &&
+      completedAgo >= 3600000 && completedAgo <= 7 * 86400000);
+    const stateKey = [latest.appointment_at, href, reference, reminderDue, timeUntil > 86400000,
+      plansToAttend, privateFeedback, feedbackDue].join('|');
+    if (previousPanel?.dataset.stateKey === stateKey) {
       return previousPanel;
     }
 
@@ -2299,12 +2309,11 @@
 
     const panel = document.createElement('div');
     panel.className = 'clinic-messenger-confirmation';
-    panel.dataset.appointmentAt = latest.appointment_at;
-    panel.dataset.messengerHref = href;
-    panel.dataset.reminderDue = String(reminderDue);
+    panel.dataset.stateKey = stateKey;
     const service = event.details?.service;
     const message = 'Your ' + (service ? service + ' appointment' : 'appointment') + ' is confirmed for ' + time +
-      '. Please reply to let us know you got this, or if you need to change the time.';
+      (reference ? '. If you plan to attend, reply ATTEND ' + reference + '.' :
+        '. Please reply to let us know you got this.');
     const draft = document.createElement('textarea');
     draft.setAttribute('aria-label', 'Messenger confirmation reply');
     draft.readOnly = true;
@@ -2354,10 +2363,24 @@
     actions.append(copyMessage(href ? 'Copy confirmation & open Messenger' : 'Copy confirmation', message));
     if (reminderDue) {
       const reminder = 'A quick reminder from your clinic. Your ' + (service ? service + ' appointment' : 'appointment') +
-        ' is on ' + time + '. If you need a different time, reply RESCHEDULE and tell us what works for you.';
+        ' is on ' + time + '.' +
+        (reference && !plansToAttend ? ' If you plan to attend, reply ATTEND ' + reference + '.' : '') +
+        (timeUntil > 86400000 ? ' If you need a different time, reply here and the clinic can help.' :
+          ' If you can’t make it, please contact the clinic as soon as possible.');
       actions.append(copyMessage('Copy reminder', reminder));
     }
+    if (feedbackDue) {
+      actions.append(copyMessage('Copy feedback request',
+        'Thanks for visiting. How was your experience from 1 (poor) to 5 (excellent)? Reply RATE ' + reference +
+        ' followed by your score. For example, RATE ' + reference + ' 4. You’re welcome to add a suggestion in a separate reply.'));
+    }
     if (messengerLink) actions.append(messengerLink);
+    for (const text of [plansToAttend ? 'Plans to attend' : '', privateFeedback ? 'Private feedback · ' + privateFeedback + '/5' : '']) {
+      if (!text) continue;
+      const status = document.createElement('small');
+      status.textContent = text;
+      panel.append(status);
+    }
     panel.append(actions, feedback, draft);
     return panel;
   }
@@ -2506,7 +2529,7 @@
           alertLabels[event.notification_state] || 'Email alert: status unavailable';
         if (event.channel !== 'staff_booking') details.append(alert);
         const messengerLink = event.channel === 'facebook_messenger' && messengerInboxLink(event.details);
-        const confirmation = messengerConfirmation(event, latest, messengerLink, previous?.querySelector('.clinic-messenger-confirmation'));
+        const confirmation = messengerConfirmation(event, latest, messengerLink, previous?.querySelector('.clinic-messenger-confirmation'), visit);
         if (messengerLink && !confirmation) {
           const line = document.createElement('small');
           line.append(messengerLink);
@@ -2893,14 +2916,18 @@
       feedback.textContent = message || 'Loading week…';
       try {
         let entries;
+        let attending = new Set();
         if (calendarTest) {
           entries = await request(path + '?' + new URLSearchParams({locationId, week:start}), {cache:'no-store'});
         } else {
-          const {data, error} = await state.client.rpc('read_clinic_workspace_calendar', {
-            p_account_id:accountId, p_location_id:locationId, p_week:start
-          });
-          if (error) throw error;
-          entries = data || [];
+          const scope = {p_account_id:accountId, p_location_id:locationId, p_week:start};
+          const [calendar, attendance] = await Promise.all([
+            state.client.rpc('read_clinic_workspace_calendar', scope),
+            state.client.rpc('read_clinic_calendar_attendance', {p_account:accountId, p_location:locationId, p_week:start})
+          ]);
+          if (calendar.error) throw calendar.error;
+          entries = calendar.data || [];
+          attending = new Set((attendance.data || []).filter(entry => entry.plans_to_attend).map(entry => entry.id));
         }
         if (!current() || attempt !== readId) return;
         for (const day of days) {
@@ -2927,7 +2954,7 @@
             const time = localClock.format(new Date(entry.starts_at)) + ' – ' +
               localClock.format(new Date(entry.ends_at));
             const distinctTitle = title?.toLocaleLowerCase() !== service?.toLocaleLowerCase() ? title : '';
-            label.textContent = [time, distinctTitle, service].filter(Boolean).join(' · ');
+            label.textContent = [time, distinctTitle, service, attending.has(entry.id) ? 'Plans to attend' : ''].filter(Boolean).join(' · ');
             row.append(label);
             if (calendarTest) {
               const actions = document.createElement('div');
@@ -3815,20 +3842,26 @@
     if (generation !== state.generation) return;
     const keys = [...new Set([...inbox, ...bookings].map(item => item.event_key).filter(key => key && followups.some(f => f.event_key === key && f.action === 'booked')))];
     const visitPages = await timedRead(Promise.all(Array.from({length:Math.ceil(keys.length / 25)}, (_, i) =>
-      state.client.from('clinic_visit_completions').select('event_key,eden_event_key,amount_minor,currency,revision,receipt_ref')
+      state.client.from('clinic_visit_completions').select('event_key,eden_event_key,amount_minor,currency,revision,receipt_ref,appointment_at,completed_at')
         .eq('location_id',locationId).in('event_key',keys.slice(i*25,i*25+25)))));
     if (generation !== state.generation || (quiet && !allowOutsideDaily && !canRefreshInbox())) return;
     visitRecordsAvailable = visitPages.every(page => !page.error);
     const visits = visitPages.flatMap(page => page.data || []);
     const date = new Date().toLocaleDateString('en-CA', { timeZone: clinicTimeZone(locationId) });
     const now = Date.now();
-    const reminderWindow = 24 * 60 * 60 * 1000;
+    const reminderWindow = 48 * 60 * 60 * 1000;
     const dueAppointments = followups.filter(item => {
       const startsAt = Date.parse(item.appointment_at);
       return item.action === 'booked' && startsAt > now && startsAt <= now + reminderWindow;
     }).map(item => item.event_key);
+    const feedbackReady = visits.filter(visit => {
+      const elapsed = now - Date.parse(visit.completed_at);
+      return elapsed >= 3600000 && elapsed <= 7 * 86400000;
+    }).map(visit => visit.event_key);
     const signature = JSON.stringify([accountId, locationId, date, inbox, bookings, followups, visits,
-      visitRecordsAvailable, dueAppointments, followups.filter(f => f.appointment_at && Date.parse(f.appointment_at) <= now).length]);
+      visitRecordsAvailable, dueAppointments, feedbackReady,
+      followups.map(item => Math.sign(Date.parse(item.appointment_at) - now - 86400000)),
+      followups.filter(f => f.appointment_at && Date.parse(f.appointment_at) <= now).length]);
     if (quiet && inboxSignature === signature) return;
     state.followups = new Map(followups.map(row => [row.event_key, row]));
     clinicVisits = new Map(visits.map(visit => [visit.event_key, visit]));
