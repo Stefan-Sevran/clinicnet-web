@@ -2815,7 +2815,9 @@
     const dialog = document.createElement('dialog');
     dialog.className = 'clinic-journey clinic-native-calendar';
     dialog.setAttribute('aria-labelledby', 'clinic-native-calendar-title');
-    dialog.innerHTML = `<h2 id="clinic-native-calendar-title" tabindex="-1">Eden Calendar</h2>
+    dialog.innerHTML = `<header class="clinic-native-calendar-header">
+        <h2 id="clinic-native-calendar-title" tabindex="-1">Eden Calendar</h2>
+      </header>
       <p data-calendar-scope></p>
       <div class="clinic-appointment-actions" data-calendar-nav></div>
       <p role="status" data-calendar-feedback></p>
@@ -2833,7 +2835,7 @@
         </fieldset>
       </form>`;
     const field = name => dialog.querySelector('[data-calendar-' + name + ']');
-    field('scope').textContent = (calendarTest ? 'Fictional appointments only · ' : 'Appointments confirmed in Daily Action · ') + timeZone;
+    field('scope').textContent = calendarTest ? 'Fictional appointments only' : 'Appointments confirmed in Daily Action';
     const nav = field('nav'), feedback = field('feedback'), list = field('week');
     const form = dialog.querySelector('form');
     const fields = form.querySelector('fieldset');
@@ -2919,9 +2921,13 @@
           for (const entry of matching) {
             const row = document.createElement('article');
             const label = document.createElement('p');
-            label.textContent = localClock.format(new Date(entry.starts_at)) + ' – ' +
-              localClock.format(new Date(entry.ends_at)) + ' · ' + entry.title + ' · ' +
-              (entry.kind === 'block' ? 'Blocked' : entry.service);
+            const title = entry.title?.trim();
+            const service = entry.kind === 'block' ? 'Blocked' :
+              entry.service?.trim().replace(/^\p{L}/u, letter => letter.toLocaleUpperCase());
+            const time = localClock.format(new Date(entry.starts_at)) + ' – ' +
+              localClock.format(new Date(entry.ends_at));
+            const distinctTitle = title?.toLocaleLowerCase() !== service?.toLocaleLowerCase() ? title : '';
+            label.textContent = [time, distinctTitle, service].filter(Boolean).join(' · ');
             row.append(label);
             if (calendarTest) {
               const actions = document.createElement('div');
@@ -2983,7 +2989,7 @@
       } finally { busy = fields.disabled = false; }
     });
     const close = channelButton('Close calendar', () => { if (!busy) dialog.close(); }, true);
-    dialog.append(close);
+    dialog.querySelector('.clinic-native-calendar-header').append(close);
     dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
     dialog.addEventListener('close', () => {
       dialog.remove();

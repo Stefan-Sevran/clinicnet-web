@@ -1152,6 +1152,7 @@ body.clinic-workspace-signed-in #clinic-dashboard .clinic-inbox-filters button[a
 .clinic-time-finder ul { padding-inline-start: 1.3rem; }
 
 .clinic-native-calendar { width: min(58rem, calc(100% - 1.5rem)); }
+.clinic-native-calendar-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 .clinic-native-calendar [data-calendar-week] { display: grid; gap: .65rem; margin-bottom: 1rem; }
 .clinic-native-day { padding: .75rem; border: 1px solid #ede5fa; border-radius: .65rem; }
 .clinic-native-day h3 { margin: 0; font-size: 1rem; }
