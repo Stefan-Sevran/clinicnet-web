@@ -2298,8 +2298,9 @@
     panel.className = 'clinic-messenger-confirmation';
     panel.dataset.appointmentAt = latest.appointment_at;
     panel.dataset.messengerHref = href;
-    const message = 'Hi! Your appointment is confirmed for ' + time +
-      '. Please reply here if you need to change your appointment. We look forward to seeing you!';
+    const service = event.details?.service;
+    const message = 'Your ' + (service ? service + ' appointment' : 'appointment') + ' is confirmed for ' + time +
+      '. Please reply to let us know you got this, or if you need to change the time.';
     const draft = document.createElement('textarea');
     draft.setAttribute('aria-label', 'Messenger confirmation reply');
     draft.readOnly = true;
@@ -2531,13 +2532,16 @@
         const actions = visit ? [] : cancelled ? [['restored', 'Restore booking']] :
           latest?.action === 'booked' ? [['rescheduled', 'Change time'], ['cancelled', 'Cancel booking']] :
           latest?.action === 'claimed' ? (ownClaim ? [
-            ...(messengerTask ? [] : [['booked', 'Confirm booking']]),
+            ...(messengerTask ? [] : [['booked', event.kind === 'booking.requested' ? 'Confirm booking' : 'Book from inquiry']]),
             ['reopened', 'Release assignment'], ['handled', 'Mark handled']
           ] : []) :
           latest?.action === 'handled' ? [['reopened', 'Reopen']] :
           [['claimed', 'Assign to me'], ['handled', 'Mark handled']];
-        if (!messengerTask && (!latest || latest.action === 'reopened') && event.kind === 'booking.requested') {
-          actions.unshift(['booked', 'Confirm booking']);
+        if (!messengerTask && (!latest || latest.action === 'reopened') &&
+            ['booking.requested', 'inquiry.followup_needed'].includes(event.kind)) {
+          const label = event.kind === 'booking.requested' ? 'Confirm booking' : 'Book from inquiry';
+          if (event.kind === 'booking.requested' || event.details?.requestedTime) actions.unshift(['booked', label]);
+          else actions.push(['booked', label]);
         }
         const canAssign = !latest || ['claimed', 'reopened'].includes(latest.action);
         if (canManageClinic && canAssign) {
@@ -3361,6 +3365,15 @@
         help.textContent = 'Check that the appointment time is still available. ' + help.textContent;
       }
     }
+    let acceptInquiry;
+    if (action === 'booked' && event.kind === 'inquiry.followup_needed') {
+      const label = document.createElement('label');
+      acceptInquiry = document.createElement('input');
+      acceptInquiry.type = 'checkbox';
+      acceptInquiry.required = true;
+      label.append(acceptInquiry, ' The patient agreed to this service, date and time.');
+      form.append(label);
+    }
     const errorLine = document.createElement('p');
     errorLine.className = 'clinic-appointment-error';
     errorLine.setAttribute('role', 'alert');
@@ -3417,7 +3430,8 @@
         const { error } = await state.client.rpc('save_clinic_calendar_appointment', {
           p_account_id: event.account_id, p_location_id: event.location_id, p_event_key: event.event_key,
           p_action: action, p_prior_action_at: action === 'booked' ? null : latest.created_at,
-          p_local_time: input?.value || null, p_minutes: duration ? Number(duration.value) : null
+          p_local_time: input?.value || null, p_minutes: duration ? Number(duration.value) : null,
+          p_accept_inquiry: acceptInquiry?.checked === true
         });
         if (generation !== state.generation) return;
         if (error?.code === '23505') {
