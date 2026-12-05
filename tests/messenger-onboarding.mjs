@@ -24,7 +24,9 @@ test('the test result has a setup-tests destination and distinct launch control'
     assert.equal(html.split('id="' + id + '"').length, 2);
   }
   assert.match(html, /data-filter="tests"/);
-  assert.match(source, /openInboxFilter\('tests'\)/);
+  assert.match(source, /byId\('clinic-messenger-open-daily'\).addEventListener\('click', \(\) => openInboxFilter\('tests'\)\)/);
+  assert.match(html, /id="clinic-messenger-open-daily"[^>]*>View setup tests</);
+  assert.match(source, /await refreshActivity\(true, \{ allowOutsideDaily: true \}\);\s+renderChannels/);
 });
 
 test('the Facebook return focuses the next actionable control', () => {
@@ -92,4 +94,18 @@ test('test history is scoped to the clinic Page and a retest needs its own reply
   assert.equal(evaluate('messengerTestComplete()'), false);
   room.guideInbox.unshift(sample('new'));
   assert.equal(evaluate('messengerTestComplete()'), true);
+});
+
+test('Daily Action retains each setup test in its own tab', () => {
+  const groups = vm.runInNewContext(extract('isMessengerSetupSample', 'latestMessengerSetupTest') +
+    extract('inboxGroups', 'renderDailyInbox') + '\ninboxGroups',
+  { followupKinds: ['inquiry.followup_needed'], bookingStatus: () => '' });
+  const sample = id => ({
+    event_key: id, channel: 'facebook_messenger', details: {demo: true, messengerSetupTestId: id}
+  });
+  const patient = {event_key:'patient',kind:'inquiry.followup_needed'};
+  const {activity, attention, setupTests} = groups([sample('new'), patient, sample('old')], new Map(), 'staff');
+  assert.equal(activity.length, 1);
+  assert.equal(attention[0], patient);
+  assert.equal(setupTests.map(event => event.event_key).join(','), 'new,old');
 });

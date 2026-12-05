@@ -649,9 +649,8 @@
         : 'collect booking requests. Your team confirms appointment times.';
       instruction = 'Congratulations! Your AI receptionist is connected to Facebook Messenger. It can answer patient inquiries 24/7 and ' + booking;
     } else if (test) instruction = 'Eden sent the test reply. Waiting for the Facebook Page connection to finish verifying.';
-    else if (canSend) instruction = 'If Facebook asks you to sign in, use your personal profile. Paste the test message into the private chat with ' +
-      setup.clinicName + ' and press Send. Then return here. Posts and comments on Facebook are public.';
-    else if (opened) instruction = 'We’ll look for Eden’s reply after you send the test message in the clinic’s private Messenger chat.';
+    else if (opened) instruction = 'After you paste and send the test message, check for Eden’s reply here.';
+    else if (canSend) instruction = 'Open Messenger, paste the copied test message, and press Send. Then return here.';
     else if (ready) instruction = expired ? 'This test message expired. Create a new one to continue.' :
       selfService ? 'Send a private test request to check Eden’s reply.' :
         'Send a private message to check that Eden replies and brings the inquiry here.';
@@ -954,7 +953,7 @@
         const selected = updated.find(item => item.locationId === setup.locationId && item.selfService);
         if (selected) Object.assign(setup, selected);
       }
-      await refreshActivity(true);
+      await refreshActivity(true, { allowOutsideDaily: true });
       renderChannels(channelSteps.filter(step => step.channel === 'facebook_messenger'));
       renderMessengerGuide();
       if (attempt !== setupTest || guide.hidden) return;
@@ -984,7 +983,7 @@
     switchWorkspaceView('daily', true);
     byId('clinic-inbox-title').focus();
   }
-  byId('clinic-messenger-open-daily').addEventListener('click', openDailyWork);
+  byId('clinic-messenger-open-daily').addEventListener('click', () => openInboxFilter('tests'));
   byId('clinic-messenger-view-booking-test').addEventListener('click', () => openInboxFilter('tests'));
   heroAction.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -2275,7 +2274,7 @@
     link.href = url.href;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.textContent = hasConversation ? 'Open Messenger conversation' : 'Open Page inbox';
+    link.textContent = hasConversation ? 'Reply in Meta Inbox' : 'Open Meta Inbox';
     return link;
   }
 
@@ -2403,7 +2402,7 @@
       const needsFollowup = followupKinds.includes(event.kind) && event.event_key;
       const messengerTask = event.channel === 'facebook_messenger' && Boolean(event.details?.messengerRequestAction);
       const setupSample = isMessengerSetupSample(event);
-      if (setupSample) title.textContent = 'Latest Messenger setup test';
+      if (setupSample) title.textContent = 'Messenger setup test';
       const latest = state.followups.get(event.event_key);
       const cancelled = latest?.recorded_action === 'cancelled';
       const ownClaim = latest?.action === 'claimed' && latest.actor_user_id === state.session?.user?.id;
@@ -2546,10 +2545,6 @@
             actions.push(['assign', latest?.action === 'claimed' ? 'Reassign' : 'Assign to teammate']);
           } else if (clinicTeamAvailable && isClinicOwner && clinicTeam.size === 1) {
             actions.push(['invite', 'Invite a teammate']);
-          } else if (!clinicTeamAvailable) {
-            const note = document.createElement('small');
-            note.textContent = 'Team list unavailable. Refresh to try again.';
-            details.append(note);
           }
         }
         if (actions.length) {
@@ -2621,12 +2616,12 @@
       return followup?.recorded_action !== 'cancelled' &&
         (followup?.action === 'booked' || bookingStatus(event) === 'Confirmed');
     });
-    const latestTest = events.find(isMessengerSetupSample);
-    return {activity,attention,assigned,booked,latestTest};
+    const setupTests = events.filter(isMessengerSetupSample);
+    return {activity,attention,assigned,booked,setupTests};
   }
 
   function renderDailyInbox(targetKey) {
-    const {activity,attention,assigned,booked,latestTest} = inboxGroups(dailyEvents,state.followups,state.session?.user?.id);
+    const {activity,attention,assigned,booked,setupTests} = inboxGroups(dailyEvents,state.followups,state.session?.user?.id);
     const urgent = new Set(attention);
     byId('clinic-attention-count').textContent = String(attention.length);
     const missedCalls = attention.filter(event=>event.kind==='call.followup_needed').length;
@@ -2640,7 +2635,7 @@
       attention: [attention, 'No unclaimed inquiries need follow-up.'],
       assigned: [assigned, 'No inquiries are assigned to you.'],
       booked: [booked, 'No confirmed bookings in recent activity.'],
-      tests: [latestTest ? [latestTest] : [], 'No Messenger setup tests in recent activity for this location. This filter shows results from private setup tests. Check All activity for regular Messenger inquiries.']
+      tests: [setupTests, 'No Messenger setup tests in recent activity for this location. This filter shows results from private setup tests. Check All activity for regular Messenger inquiries.']
     };
     for (const button of inboxFilters) {
       button.setAttribute('aria-pressed', String(button.dataset.filter === inboxFilter));
@@ -3545,23 +3540,35 @@
     const buttons = [...controls.querySelectorAll('button')];
     const generation = state.generation;
     buttons.forEach(button => { button.disabled = true; });
+    controls.querySelector('.clinic-followup-feedback')?.remove();
+    let saved = false;
     try {
       await request('/clinic/followups', { method: 'POST', body: JSON.stringify({
         accountId: event.account_id,
         locationId: event.location_id,
         eventKey: event.event_key, action
       }) });
+      saved = true;
       if (state.generation !== generation) return;
-      await refreshActivity();
+      await refreshActivity(true);
+      if (state.generation !== generation || workspaceView !== 'daily') return;
       status({
-        claimed: 'Inquiry moved to Assigned to me. Confirm the booking after agreeing a time with the patient.',
+        claimed: 'Inquiry moved to Assigned to me.',
         handled: 'Follow-up marked handled.',
         reopened: 'Inquiry available for follow-up.'
       }[action], 'success');
     } catch (error) {
       if (state.generation !== generation) return;
-      if (error.status === 409) await refreshActivity().catch(() => {});
-      status(error.message, 'error');
+      if (error.status === 409) await refreshActivity(true).catch(() => {});
+      if (!controls.isConnected) return;
+      const feedback = document.createElement('p');
+      feedback.className = 'clinic-followup-feedback';
+      feedback.setAttribute('role', 'alert');
+      feedback.textContent = saved ? 'Saved. Refresh Daily Action to see the change.' :
+        error.status === 409 ? 'This inquiry changed. Review its current assignment.' :
+          'Couldn’t save that action. Try again.';
+      controls.append(feedback);
+    } finally {
       buttons.forEach(button => { button.disabled = false; });
     }
   }
@@ -3726,13 +3733,13 @@
     return data;
   }
 
-  function refreshActivity(quiet = false) {
-    if (quiet) return loadActivity(true, state.generation);
+  function refreshActivity(quiet = false, options) {
+    if (quiet) return loadActivity(true, state.generation, options);
     const generation = ++state.generation;
     return workspaceLoad(generation, () => loadActivity(false, generation));
   }
 
-  async function loadActivity(quiet, generation) {
+  async function loadActivity(quiet, generation, { allowOutsideDaily = false } = {}) {
     if (!quiet) {
       commentPilotPanel.hidden = true;
       clearOwnerOverview();
@@ -3759,7 +3766,7 @@
     const visitPages = await timedRead(Promise.all(Array.from({length:Math.ceil(keys.length / 25)}, (_, i) =>
       state.client.from('clinic_visit_completions').select('event_key,eden_event_key,amount_minor,currency,revision,receipt_ref')
         .eq('location_id',locationId).in('event_key',keys.slice(i*25,i*25+25)))));
-    if (generation !== state.generation || (quiet && !canRefreshInbox())) return;
+    if (generation !== state.generation || (quiet && !allowOutsideDaily && !canRefreshInbox())) return;
     visitRecordsAvailable = visitPages.every(page => !page.error);
     const visits = visitPages.flatMap(page => page.data || []);
     const date = new Date().toLocaleDateString('en-CA', { timeZone: clinicTimeZone(locationId) });
