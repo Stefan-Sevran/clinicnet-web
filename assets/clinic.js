@@ -2733,7 +2733,7 @@
     const calendarTest = window.edenClinicPreview && messengerSetups.some(setup =>
       setup.locationId === locationId && setup.accountId === byId('clinic-account').value && setup.calendarTest);
     renderDailyTimeFinder(scope, calendarTest ? locationId : null);
-    renderNativeCalendarButton(scope, calendarTest ? locationId : null);
+    renderNativeCalendarButton(scope, locationId, calendarTest);
 
     const appointments = dailyEvents.flatMap(event => {
       const latest = state.followups.get(event.event_key);
@@ -2777,22 +2777,22 @@
     }
   }
 
-  function renderNativeCalendarButton(scope, locationId) {
+  function renderNativeCalendarButton(scope, locationId, calendarTest) {
     const previous = scope.parentElement.querySelector('[data-native-calendar-button]');
     const accountId = byId('clinic-account').value;
     const userId = state.session?.user?.id;
-    const key = [userId, accountId, locationId].join(':');
+    const key = [userId, accountId, locationId, calendarTest].join(':');
     if (locationId && previous?.dataset.nativeCalendarButton === key) return;
     previous?.remove();
     if (!locationId) return;
     const button = channelButton('Open Eden Calendar', () => {
-      openNativeCalendar(button, locationId, accountId, userId);
+      openNativeCalendar(button, locationId, accountId, userId, calendarTest);
     }, true);
     button.dataset.nativeCalendarButton = key;
     scope.after(button);
   }
 
-  function openNativeCalendar(trigger, locationId, accountId, userId) {
+  function openNativeCalendar(trigger, locationId, accountId, userId, calendarTest) {
     const timeZone = clinicTimeZone(locationId);
     const today = clinicDateTimeValue(new Date().toISOString(), timeZone).slice(0, 10);
     let week = new Date(today + 'T12:00:00Z');
@@ -2819,7 +2819,7 @@
         </fieldset>
       </form>`;
     const field = name => dialog.querySelector('[data-calendar-' + name + ']');
-    field('scope').textContent = 'Staging schedule · Fictional appointments only · ' + timeZone;
+    field('scope').textContent = (calendarTest ? 'Fictional appointments only · ' : 'Appointments confirmed in Daily Action · ') + timeZone;
     const nav = field('nav'), feedback = field('feedback'), list = field('week');
     const form = dialog.querySelector('form');
     const fields = form.querySelector('fieldset');
@@ -2876,7 +2876,16 @@
       list.replaceChildren();
       feedback.textContent = message || 'Loading week…';
       try {
-        const entries = await request(path + '?' + new URLSearchParams({locationId, week:start}), {cache:'no-store'});
+        let entries;
+        if (calendarTest) {
+          entries = await request(path + '?' + new URLSearchParams({locationId, week:start}), {cache:'no-store'});
+        } else {
+          const {data, error} = await state.client.rpc('read_clinic_workspace_calendar', {
+            p_account_id:accountId, p_location_id:locationId, p_week:start
+          });
+          if (error) throw error;
+          entries = data || [];
+        }
         if (!current() || attempt !== readId) return;
         for (const day of days) {
           const section = document.createElement('section');
@@ -2899,12 +2908,15 @@
             label.textContent = localClock.format(new Date(entry.starts_at)) + ' – ' +
               localClock.format(new Date(entry.ends_at)) + ' · ' + entry.title + ' · ' +
               (entry.kind === 'block' ? 'Blocked' : entry.service);
-            const actions = document.createElement('div');
-            actions.className = 'clinic-appointment-actions';
-            actions.append(channelButton('Move', () => edit('move', entry.kind, entry), true),
-              channelButton(entry.kind === 'block' ? 'Remove block' : 'Cancel appointment',
-                () => edit('cancel', entry.kind, entry), true));
-            row.append(label, actions);
+            row.append(label);
+            if (calendarTest) {
+              const actions = document.createElement('div');
+              actions.className = 'clinic-appointment-actions';
+              actions.append(channelButton('Move', () => edit('move', entry.kind, entry), true),
+                channelButton(entry.kind === 'block' ? 'Remove block' : 'Cancel appointment',
+                  () => edit('cancel', entry.kind, entry), true));
+              row.append(actions);
+            }
             section.append(row);
           }
           list.append(section);
@@ -2922,8 +2934,8 @@
 
     nav.append(channelButton('Previous week', () => changeWeek(-7), true),
       channelButton('Next week', () => changeWeek(7), true),
-      channelButton('Refresh week', () => readWeek(), true),
-      channelButton('Book appointment', () => edit('add', 'appointment')),
+      channelButton('Refresh week', () => readWeek(), true));
+    if (calendarTest) nav.append(channelButton('Book appointment', () => edit('add', 'appointment')),
       channelButton('Block time', () => edit('add', 'block'), true));
     nav.after(weekLabel);
     form.querySelector('[data-entry-back]').addEventListener('click', () => {
@@ -3315,7 +3327,7 @@
     form.className = 'clinic-appointment-editor';
     const help = document.createElement('p');
     const cancelling = action === 'cancelled';
-    let input, timeZone;
+    let input, duration, timeZone;
     if (cancelling) {
       help.textContent = 'Cancel this appointment? It will remain in All activity as Cancelled.';
     } else {
@@ -3331,7 +3343,17 @@
       const future = requested && requested >= clinicDateTimeValue(new Date(Date.now() + 60000).toISOString(), timeZone);
       input.value = future ? requested : clinicDateTimeValue(previousTime, timeZone);
       label.append(input);
-      form.append(label);
+      const durationLabel = document.createElement('label');
+      durationLabel.textContent = 'Duration in minutes';
+      duration = document.createElement('input');
+      duration.type = 'number';
+      duration.min = '5';
+      duration.max = '480';
+      duration.required = true;
+      const priorDuration = Number(event.details?.appointmentDurationMinutes);
+      if (priorDuration) duration.value = String(priorDuration);
+      durationLabel.append(duration);
+      form.append(label, durationLabel);
       help.textContent = 'Enter the agreed time in ' + (locationName ? locationName + ' time' : 'the clinic’s time zone') +
         ' (' + timeZone + ').';
       if (future) help.textContent = 'Prefilled from the request. ' + help.textContent;
@@ -3392,16 +3414,15 @@
       const generation = state.generation;
       let saved = false;
       try {
-        const { error } = await state.client.rpc('save_clinic_appointment', {
+        const { error } = await state.client.rpc('save_clinic_calendar_appointment', {
           p_account_id: event.account_id, p_location_id: event.location_id, p_event_key: event.event_key,
           p_action: action, p_prior_action_at: action === 'booked' ? null : latest.created_at,
-          p_local_time: input?.value || null
+          p_local_time: input?.value || null, p_minutes: duration ? Number(duration.value) : null
         });
         if (generation !== state.generation) return;
         if (error?.code === '23505') {
-          await refreshActivity();
-          status('This booking changed. Review its current status before trying again.', 'error');
-          inboxFilters.find(button => button.dataset.filter === inboxFilter)?.focus();
+          errorLine.textContent = 'This time may be taken or the booking has changed. Check Eden Calendar and try again.';
+          errorLine.hidden = false;
           return;
         }
         if (error) {

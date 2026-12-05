@@ -17,6 +17,7 @@ const asset = 'assets/clinic.js';
 const stagingHost = 'eden-webhook-staging.onrender.com';
 const sha = data => createHash('sha256').update(data).digest('hex');
 const knownBundles = new Map([
+  ['messenger-setup-polish-28149136f257', 'a12af3f6cc5f5d9c2accf2ab83b70a850b8cf115c092e68a6ec07da266e4097a'],
   ['messenger-setup-polish-5478fc4fbf43', '432118ace95411a15978ed83e3c1a85ad627fe14ee01afd4b2f1eeb88e6aa52c'],
   ['messenger-setup-polish-87a236edf7d6', '3eb5f44508dcd48c8f7612287f471e793d709fe032846777eac49718b40f3a1d'],
   ['messenger-guided-steps-3146f3a3cb3d', 'd66261be7605a73de12b0a2c3458c7acbaaa43a5f994165527b3530218e5dc65'],
@@ -174,6 +175,42 @@ if (fromBackup) {
   await restorePublicFiles();
 } else {
   for (const [url, path] of previewFiles) writeFileSync(join(stage, path), download(livePreview + url));
+}
+// The receptionist Worker is part of the archived Pages bundle.
+const receptionistPath = join(stage, 'assistant-core.js');
+let receptionist = readFileSync(receptionistPath, 'utf8');
+const exactTimeMarker = 'Eden exact appointment preference';
+if (!receptionist.includes(exactTimeMarker)) {
+  const preferredTimeInput = '<label>Preferred day and time<input name="preferredTime" required maxlength="100"></label>';
+  const requestPreference = "x.preferredTime=x.preferredTime??'';";
+  if (receptionist.split(preferredTimeInput).length !== 2 || receptionist.split(requestPreference).length !== 2) {
+    throw Error('Expected the Workspace receptionist request form before applying the booking update.');
+  }
+  receptionist = receptionist
+    .replace(preferredTimeInput,
+      '<label>Preferred date and time (clinic local time)<input name="preferredTime" type="datetime-local" required></label>')
+    .replace(requestPreference, requestPreference + String.raw`
+/* Eden exact appointment preference */
+if(x.requestType==='booking'){
+  const value=x.preferredTime;
+  const instant=typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)
+    ? new Date(value+'Z') : null;
+  if(!instant||!Number.isFinite(instant.getTime())||instant.toISOString().slice(0,16)!==value)
+    return json({error:'Choose one date and time in the clinic’s local time.'},400);
+}`);
+  const recap = "return label.format(date) + ' at ' + (hour % 12 || 12) + ':' + String(minute).padStart(2,'0') + (hour < 12 ? ' AM' : ' PM');";
+  receptionist = receptionist.replace(/const receptionistClient\s*=\s*("(?:\\.|[^"\\])*");/, (_, encoded) => {
+    const client = JSON.parse(encoded);
+    if (client.split(recap).length !== 2) throw Error('Expected the receptionist appointment recap.');
+    const updated = client.replace(recap,
+      "return date.toISOString().slice(0,10) + 'T' + String(hour).padStart(2,'0') + ':' + String(minute).padStart(2,'0');");
+    execFileSync(process.execPath, ['--check'], {input:updated, stdio:['pipe','inherit','inherit']});
+    return 'const receptionistClient = ' + JSON.stringify(updated) + ';';
+  });
+  execFileSync(process.execPath, ['--input-type=module', '--check'], {
+    input: receptionist, stdio: ['pipe', 'inherit', 'inherit']
+  });
+  writeFileSync(receptionistPath, receptionist);
 }
 execFileSync(process.execPath, ['--check', join(stage, 'assets/pearlsmile-pilot.js')]);
 const script = downloadFromRevision(asset);
