@@ -17,6 +17,7 @@ const asset = 'assets/clinic.js';
 const stagingHost = 'eden-webhook-staging.onrender.com';
 const sha = data => createHash('sha256').update(data).digest('hex');
 const knownBundles = new Map([
+  ['messenger-setup-polish-efea5512f6e7', '5da7ea6fe6718ebc1b9014dfa49fdb65f9717aaf0de5ac98005ced0ad008870d'],
   ['messenger-setup-polish-1cbaf5a55196', 'ec50b0e252ebdc48ac390f8c49ed67241d069d6fd6ab5d8cc8693c813e21f33f'],
   ['messenger-setup-polish-28149136f257', 'a12af3f6cc5f5d9c2accf2ab83b70a850b8cf115c092e68a6ec07da266e4097a'],
   ['messenger-setup-polish-5478fc4fbf43', '432118ace95411a15978ed83e3c1a85ad627fe14ee01afd4b2f1eeb88e6aa52c'],

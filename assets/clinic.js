@@ -2284,7 +2284,10 @@
         !Number.isFinite(Date.parse(latest.appointment_at))) return null;
 
     const href = messengerLink?.href || '';
-    if (previousPanel?.dataset.appointmentAt === latest.appointment_at && previousPanel.dataset.messengerHref === href) {
+    const timeUntil = Date.parse(latest.appointment_at) - Date.now();
+    const reminderDue = timeUntil > 0 && timeUntil <= 24 * 60 * 60 * 1000;
+    if (previousPanel?.dataset.appointmentAt === latest.appointment_at && previousPanel.dataset.messengerHref === href &&
+        previousPanel.dataset.reminderDue === String(reminderDue)) {
       return previousPanel;
     }
 
@@ -2298,6 +2301,7 @@
     panel.className = 'clinic-messenger-confirmation';
     panel.dataset.appointmentAt = latest.appointment_at;
     panel.dataset.messengerHref = href;
+    panel.dataset.reminderDue = String(reminderDue);
     const service = event.details?.service;
     const message = 'Your ' + (service ? service + ' appointment' : 'appointment') + ' is confirmed for ' + time +
       '. Please reply to let us know you got this, or if you need to change the time.';
@@ -2310,48 +2314,49 @@
 
     const actions = document.createElement('div');
     actions.className = 'clinic-appointment-actions';
-    const copy = document.createElement('button');
-    copy.type = 'button';
-    copy.className = 'clinic-secondary';
-    const copyLabel = href ? 'Copy reply & open Messenger' : 'Copy reply';
-    copy.textContent = copyLabel;
     const feedback = document.createElement('small');
     feedback.setAttribute('role', 'status');
     if (messengerLink) messengerLink.hidden = true;
-    copy.addEventListener('click', async () => {
-      if (copy.disabled) return;
-      copy.disabled = true;
-      copy.textContent = 'Copying…';
-      feedback.textContent = '';
-      let messengerTab;
-      try {
-        const copying = navigator.clipboard.writeText(message);
-        if (href) {
-          messengerTab = window.open('about:blank', '_blank');
-          if (messengerTab) messengerTab.opener = null;
+
+    function copyMessage(label, body) {
+      return channelButton(label, async button => {
+        if (button.disabled) return;
+        button.disabled = true;
+        feedback.textContent = '';
+        let messengerTab;
+        try {
+          const copying = navigator.clipboard.writeText(body);
+          if (href) {
+            messengerTab = window.open('about:blank', '_blank');
+            if (messengerTab) messengerTab.opener = null;
+          }
+          await copying;
+        } catch {
+          messengerTab?.close();
+          draft.value = body;
+          draft.hidden = false;
+          if (messengerLink) messengerLink.hidden = false;
+          draft.focus();
+          draft.select();
+          feedback.textContent = 'Text selected. Press ⌘C or Ctrl+C to copy it.';
+          return;
+        } finally {
+          button.disabled = false;
         }
-        await copying;
-      } catch {
-        messengerTab?.close();
-        copy.textContent = copyLabel;
-        draft.hidden = false;
-        if (messengerLink) messengerLink.hidden = false;
-        draft.focus();
-        draft.select();
-        feedback.textContent = 'Text selected. Press ⌘C or Ctrl+C to copy it.';
-        return;
-      } finally {
-        copy.disabled = false;
-      }
-      draft.hidden = true;
-      if (messengerTab?.closed) messengerTab = null;
-      if (messengerLink) messengerLink.hidden = Boolean(messengerTab);
-      copy.textContent = 'Copied';
-      feedback.textContent = messengerTab ? 'Paste and send in Messenger.' :
-        href ? 'Open Messenger, then paste and send.' : 'Reply copied to the clipboard.';
-      messengerTab?.location.replace(href);
-    });
-    actions.append(copy);
+        draft.hidden = true;
+        if (messengerTab?.closed) messengerTab = null;
+        if (messengerLink) messengerLink.hidden = Boolean(messengerTab);
+        feedback.textContent = messengerTab ? 'Paste and send in Messenger.' :
+          href ? 'Open Messenger, then paste and send.' : 'Reply copied to the clipboard.';
+        messengerTab?.location.replace(href);
+      }, true);
+    }
+    actions.append(copyMessage(href ? 'Copy confirmation & open Messenger' : 'Copy confirmation', message));
+    if (reminderDue) {
+      const reminder = 'A quick reminder from your clinic. Your ' + (service ? service + ' appointment' : 'appointment') +
+        ' is on ' + time + '. If you need a different time, reply RESCHEDULE and tell us what works for you.';
+      actions.append(copyMessage('Copy reminder', reminder));
+    }
     if (messengerLink) actions.append(messengerLink);
     panel.append(actions, feedback, draft);
     return panel;
@@ -2481,6 +2486,11 @@
           const timing = document.createElement('small');
           timing.textContent = 'Requested time · ' + event.details.requestedTime;
           row.append(timing);
+        }
+        if (event.details?.backupRequestedTime && event.details.backupRequestedTime !== event.details.requestedTime) {
+          const backup = document.createElement('small');
+          backup.textContent = 'Backup time · ' + event.details.backupRequestedTime;
+          row.append(backup);
         }
         if (event.details?.demo !== true) appendPatientDetails(details, event.details);
         const alert = document.createElement('small');
@@ -3805,7 +3815,14 @@
     visitRecordsAvailable = visitPages.every(page => !page.error);
     const visits = visitPages.flatMap(page => page.data || []);
     const date = new Date().toLocaleDateString('en-CA', { timeZone: clinicTimeZone(locationId) });
-    const signature = JSON.stringify([accountId, locationId, date, inbox, bookings, followups, visits, visitRecordsAvailable, followups.filter(f => f.appointment_at && Date.parse(f.appointment_at)<=Date.now()).length]);
+    const now = Date.now();
+    const reminderWindow = 24 * 60 * 60 * 1000;
+    const dueAppointments = followups.filter(item => {
+      const startsAt = Date.parse(item.appointment_at);
+      return item.action === 'booked' && startsAt > now && startsAt <= now + reminderWindow;
+    }).map(item => item.event_key);
+    const signature = JSON.stringify([accountId, locationId, date, inbox, bookings, followups, visits,
+      visitRecordsAvailable, dueAppointments, followups.filter(f => f.appointment_at && Date.parse(f.appointment_at) <= now).length]);
     if (quiet && inboxSignature === signature) return;
     state.followups = new Map(followups.map(row => [row.event_key, row]));
     clinicVisits = new Map(visits.map(visit => [visit.event_key, visit]));
