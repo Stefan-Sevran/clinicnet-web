@@ -187,6 +187,7 @@ try {
   `);
   const visitReviewMigration = await readFile(new URL('../supabase/migrations/20261206061139_revenue_rescue_visit_review.sql',import.meta.url),'utf8');
   await db.exec(visitReviewMigration);
+  await db.exec(await readFile(new URL('../supabase/migrations/20261206063405_include_staff_bookings_in_visit_review.sql',import.meta.url),'utf8'));
   const bookingRevision = '2002-06-12T01:00:00Z';
   const visitAt = '2002-06-14T02:00:00Z';
   await inquiry('checkin-visit','facebook_messenger',bookingRevision,a,locationA,{
@@ -194,8 +195,9 @@ try {
   });
   await inquiry('unknown-amount','website_chat',bookingRevision);
   await inquiry('unlinked-staff','staff_booking',bookingRevision);
+  await inquiry('staff-booking','staff_booking',bookingRevision);
   await db.query(`insert into clinic_followup_actions(event_key,account_id,location_id,action,appointment_at,created_at)
-    select key,$1,$2,'booked',$3,$4 from unnest(array['checkin-visit','unknown-amount','unlinked-staff']) key`,
+    select key,$1,$2,'booked',$3,$4 from unnest(array['checkin-visit','unknown-amount','unlinked-staff','staff-booking']) key`,
     [a,locationA,visitAt,bookingRevision]);
   await visit('unknown-amount','unknown-amount',visitAt,visitAt,null);
   await visit('unlinked-staff',null,visitAt,visitAt,null);
@@ -210,6 +212,7 @@ try {
   assert.deepEqual((await queue(locationA)).rows.map(x=>[x.event.event_key,x.status]),
     [['checkin-visit','patient_attended'],['unknown-amount','payment_unknown']]);
   assert.ok((await queue(locationA,'open',false)).rows.some(x=>x.event.event_key==='unlinked-staff'));
+  assert.ok((await queue(locationA,'open',false)).rows.some(x=>x.event.event_key==='staff-booking' && x.status==='confirm_visit'));
   assert.deepEqual(await queue(locationA,'summary'),{open_count:2,rows:[]});
   await assert.rejects(decide('checkin-visit','missed',null,locationB),/Location unavailable/);
   await assert.rejects(decide('checkin-visit','missed',null,locationA,visitAt),/booking changed/);

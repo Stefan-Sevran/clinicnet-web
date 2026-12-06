@@ -3363,8 +3363,9 @@
       }) : await state.client.rpc('create_manual_clinic_booking',payload);
       if (manualBooking !== booking) return;
       if (error) {
-        addBookingFeedback.textContent = ['22023', '23514'].includes(error.code) ? error.message :
-          'Could not save the booking. Try again.';
+        addBookingFeedback.textContent = error.code === '23505'
+          ? 'That time is unavailable. Check Eden Calendar or choose another time.'
+          : ['22023', '23514'].includes(error.code) ? error.message : 'Could not save the booking. Try again.';
         addBookingFeedback.hidden = false;
         return;
       }
