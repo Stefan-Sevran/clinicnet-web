@@ -190,7 +190,14 @@
             <label>Entry type<select name="entryType"><option value="booking">Scheduled appointment</option><option value="walkin">Completed walk-in</option></select></label>
             <label>Patient name<input name="patientName" maxlength="120" required></label>
             <label>Service<input name="service" maxlength="100" required></label>
-            <label>Appointment date and time<input name="appointment" type="datetime-local" aria-describedby="clinic-add-booking-zone" required></label>
+            <div id="clinic-scheduled-booking-time">
+              <label>Date<input name="bookingDate" type="date" aria-describedby="clinic-add-booking-zone" required></label>
+              <div class="clinic-booking-clock">
+                <label>Hour<select name="bookingHour" required><option value="">Choose hour</option></select></label>
+                <label>Minute<select name="bookingMinute" required><option value="">Choose minute</option></select></label>
+              </div>
+            </div>
+            <label id="clinic-walkin-booking-time" hidden>Visit date and time<input name="appointment" type="datetime-local" aria-describedby="clinic-add-booking-zone" required disabled></label>
             <p id="clinic-add-booking-zone"></p>
             <div class="clinic-appointment-actions">
               <button type="submit">Book appointment</button>

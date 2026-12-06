@@ -430,6 +430,7 @@ body[data-page="clinic"] .ecn-site-header::before {
   border-top: 1px solid #ece8f4;
 }
 .clinic-appointment-editor > label,
+#clinic-scheduled-booking-time label,
 #clinic-invite-form > label {
   display: grid;
   gap: 6px;
@@ -439,7 +440,8 @@ body[data-page="clinic"] .ecn-site-header::before {
   font-weight: 700;
 }
 
-.clinic-appointment-editor > label {
+.clinic-appointment-editor > label,
+#clinic-scheduled-booking-time {
   width: min(100%, 22rem);
 }
 
@@ -482,6 +484,9 @@ body[data-page="clinic"] .ecn-site-header::before {
 }
 
 .clinic-appointment-editor > p { font-size: .875rem; }
+.clinic-appointment-editor #clinic-walkin-booking-time[hidden] { display: none; }
+#clinic-scheduled-booking-time:not([hidden]) { display: grid; gap: .65rem; }
+.clinic-booking-clock { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: .65rem; }
 .clinic-appointment-editor .clinic-appointment-error { color: #8b3025; }
 .clinic-appointment-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 

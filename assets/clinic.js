@@ -3321,14 +3321,47 @@
 
   function setManualVisitTime() {
     const walkin = addBookingForm.elements.entryType.value === 'walkin';
-    const time = addBookingForm.elements.appointment;
+    const { appointment, bookingDate, bookingHour, bookingMinute } = addBookingForm.elements;
     const localNow = clinicDateTimeValue(new Date().toISOString(), manualBooking.timeZone);
-    time.min = walkin ? '' : clinicDateTimeValue(new Date(Date.now()+60000).toISOString(),manualBooking.timeZone);
-    time.max = walkin ? localNow : '';
-    time.value = walkin ? localNow : '';
+    byId('clinic-scheduled-booking-time').hidden = walkin;
+    byId('clinic-walkin-booking-time').hidden = !walkin;
+    appointment.disabled = !walkin;
+    bookingDate.disabled = walkin;
+    if (walkin) {
+      appointment.max = localNow;
+      appointment.value = localNow;
+      bookingHour.disabled = bookingMinute.disabled = true;
+    } else {
+      updateManualBookingClock();
+    }
     addBookingForm.querySelector('button[type="submit"]').textContent = walkin ? 'Record walk-in' : 'Book appointment';
   }
+
+  function updateManualBookingClock() {
+    if (!manualBooking || manualBooking.saving || addBookingForm.elements.entryType.value === 'walkin') return;
+    const { bookingDate, bookingHour, bookingMinute } = addBookingForm.elements;
+    const [today, now] = clinicDateTimeValue(new Date().toISOString(),manualBooking.timeZone).split('T');
+    const [hour, minute] = now.split(':').map(Number);
+    const pastMinute = bookingDate.value === today ? hour * 60 + minute : -1;
+    bookingDate.min = today;
+    const validDate = Boolean(bookingDate.value && bookingDate.value >= today);
+    const pad = value => String(value).padStart(2,'0');
+    const minutes = Array.from({length:12},(_,step)=>step * 5);
+    const hours = Array.from({length:24},(_,value)=>value);
+    function setOptions(control, prompt, values) {
+      const selected = control.value;
+      const options = values.map(pad);
+      control.replaceChildren(new Option(prompt,''),...options.map(value=>new Option(value,value)));
+      control.value = options.includes(selected) ? selected : '';
+      control.disabled = !values.length;
+    }
+    setOptions(bookingHour,'Choose hour',validDate ? hours.filter(value=>value * 60 + 55 > pastMinute) : []);
+    setOptions(bookingMinute,'Choose minute',bookingHour.value === '' ? [] :
+      minutes.filter(value=>Number(bookingHour.value) * 60 + value > pastMinute));
+  }
   addBookingForm.elements.entryType.addEventListener('change',setManualVisitTime);
+  addBookingForm.elements.bookingDate.addEventListener('change',updateManualBookingClock);
+  addBookingForm.elements.bookingHour.addEventListener('change',updateManualBookingClock);
 
   addBookingClose.addEventListener('click', () => {
     closeManualBooking();
@@ -3343,10 +3376,19 @@
       closeManualBooking();
       return;
     }
-    const { patientName, service, appointment } = addBookingForm.elements;
+    const { patientName, service, appointment, bookingDate, bookingHour, bookingMinute } = addBookingForm.elements;
+    const walkin = addBookingForm.elements.entryType.value === 'walkin';
+    const bookingTime = walkin ? appointment.value :
+      bookingDate.value && bookingHour.value && bookingMinute.value
+        ? bookingDate.value + 'T' + bookingHour.value + ':' + bookingMinute.value : '';
+    if (!bookingTime) {
+      addBookingFeedback.textContent = 'Choose a date and time for this visit.';
+      addBookingFeedback.hidden = false;
+      return;
+    }
     const payload = {
       p_account_id: booking.accountId, p_location_id: booking.locationId, p_submission_id: booking.id,
-      p_patient_name: patientName.value.trim(), p_service: service.value.trim(), p_local_time: appointment.value
+      p_patient_name: patientName.value.trim(), p_service: service.value.trim(), p_local_time: bookingTime
     };
     const fields = [...addBookingForm.elements];
     const save = addBookingForm.querySelector('button[type="submit"]');
@@ -3356,10 +3398,9 @@
     addBookingFeedback.hidden = true;
     let saved = false;
     try {
-      const walkin = addBookingForm.elements.entryType.value === 'walkin';
       const {data:eventKey,error} = walkin ? await state.client.rpc('record_clinic_walkin',{
         p_location:booking.locationId,p_submission:booking.id,p_name:patientName.value.trim(),p_service:service.value.trim(),
-        p_local_time:appointment.value,p_currency:booking.timeZone==='Asia/Bangkok' ? 'THB' : 'PHP'
+        p_local_time:bookingTime,p_currency:booking.timeZone==='Asia/Bangkok' ? 'THB' : 'PHP'
       }) : await state.client.rpc('create_manual_clinic_booking',payload);
       if (manualBooking !== booking) return;
       if (error) {
@@ -3386,8 +3427,11 @@
     } finally {
       if (manualBooking === booking) {
         fields.forEach(field => { field.disabled = false; });
-        save.textContent = 'Book appointment';
         booking.saving = false;
+        save.textContent = walkin ? 'Record walk-in' : 'Book appointment';
+        appointment.disabled = !walkin;
+        bookingDate.disabled = bookingHour.disabled = bookingMinute.disabled = walkin;
+        if (!walkin) updateManualBookingClock();
       }
     }
   });

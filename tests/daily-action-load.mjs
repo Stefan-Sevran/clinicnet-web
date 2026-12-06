@@ -22,6 +22,7 @@ for (const requestedLocation of [null, locationId, 'other']) {
   try {
     const win = dom.window;
     const calls = [];
+    const manualCalls = [];
     const first = {event_key:'urgent',account_id:accountId,location_id:locationId,channel:'website_chat',
       kind:'booking.requested',summary:'New consultation',occurred_at:'2026-11-19T04:00:00Z',
       details:{patientName:'Test patient',contact:'555 555 5555',service:'Consultation'}};
@@ -45,7 +46,13 @@ for (const requestedLocation of [null, locationId, 'other']) {
     };
     win.supabase = {createClient:()=>({
       auth:{getSession:async()=>({data:{session:{access_token:'fixture',user:{id:'owner',email:'owner@example.test'}}}}),onAuthStateChange(){}},
-      rpc:async()=>({data:[]}),
+      rpc:async(name,args)=>{
+        if (['create_manual_clinic_booking','record_clinic_walkin'].includes(name)) {
+          manualCalls.push([name,args]);
+          return {error:{code:'23505'}};
+        }
+        return {data:[]};
+      },
       from(table){
         const builder = {select:()=>builder,eq:()=>builder,order:()=>builder,in:()=>builder,
           maybeSingle:async()=>({data:table==='clinic_memberships'?{role:'owner'}:null}),
@@ -80,6 +87,36 @@ for (const requestedLocation of [null, locationId, 'other']) {
       assert.ok([...movedCard.children].every(child=>!child.matches('small') || !child.textContent.includes('Original requested time')));
       win.document.querySelector('#clinic-daily-attention').click();
       assert.equal(win.document.querySelectorAll('#clinic-inbox article').length,1);
+      win.document.querySelector('#clinic-add-booking').click();
+      const form = win.document.querySelector('#clinic-add-booking-form');
+      const {bookingDate,bookingHour,bookingMinute,appointment,entryType,patientName,service} = form.elements;
+      assert.equal(appointment.disabled,true);
+      const change = (field,value)=>{
+        field.value = value;
+        field.dispatchEvent(new win.Event('change'));
+      };
+      change(bookingDate,'2099-12-07');
+      change(bookingHour,'15');
+      assert.deepEqual([...bookingMinute.options].slice(1).map(option=>option.value),
+        ['00','05','10','15','20','25','30','35','40','45','50','55']);
+      bookingMinute.value='10';
+      patientName.value='Test patient';
+      service.value='Cleaning';
+      form.requestSubmit();
+      await pause(0);
+      assert.equal(manualCalls[0][0],'create_manual_clinic_booking');
+      assert.equal(manualCalls[0][1].p_local_time,'2099-12-07T15:10');
+      assert.match(form.textContent,/That time is unavailable/);
+      assert.equal(bookingMinute.value,'10');
+      assert.equal(appointment.disabled,true);
+      change(entryType,'walkin');
+      assert.equal(bookingDate.disabled,true);
+      assert.equal(appointment.disabled,false);
+      appointment.value='2000-01-01T14:52';
+      form.requestSubmit();
+      await pause(0);
+      assert.equal(manualCalls[1][0],'record_clinic_walkin');
+      assert.equal(manualCalls[1][1].p_local_time,'2000-01-01T14:52');
     }
     reports.open = true;
     for (let i=0;i<100 && !reports.textContent.includes('Set up reporting');i++) await pause(10);
