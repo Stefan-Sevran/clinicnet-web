@@ -594,9 +594,9 @@
     show('clinic-messenger-profile-facts', factsReady && factsForm.hidden);
     show('clinic-messenger-edit-facts', factsReady && factsForm.hidden);
     byId('clinic-messenger-facts-help').textContent = importedLocation ?
-      'These details come from your website receptionist setup. Review or edit them before saving for Messenger.' :
-      factsReady ? 'Manage replies in Clinic Profile. Set the preferred language and how Messenger handles appointment requests here.' :
-      'Use the information you already give to patients. Eden uses these details when it replies on Messenger.';
+      'Review this copy from Website Chat before saving it for Messenger. Future edits are saved separately in each channel.' :
+      factsReady ? 'These changes apply to Messenger only. Open the Website Chat editor to update your website receptionist.' :
+      'Add the details Eden should use when replying on Messenger.';
     byId('clinic-messenger-edit-facts').setAttribute('aria-expanded', String(!factsForm.hidden && !importedLocation));
     byId('clinic-messenger-use-import').setAttribute('aria-expanded', String(!factsForm.hidden && Boolean(importedLocation)));
     show('clinic-messenger-cancel-facts', factsReady || importedLocation);
@@ -723,10 +723,11 @@
     importedLocation = setup.locationId;
     const facts = { ...draft.facts };
     // Hours and services can be refreshed from the website. Keep channel-specific choices.
-    for (const name of ['address', 'bookingRules', 'language', 'bookingMode']) {
+    for (const name of ['address', 'bookingRules', 'language', 'bookingMode', 'currency', 'additionalDetails']) {
       if (setup.facts?.[name]) facts[name] = setup.facts[name];
     }
     facts.hours ||= setup.facts?.hours || '';
+    facts.services ||= setup.facts?.services || '';
     fillMessengerFacts(facts);
     factsForm.hidden = false;
     renderMessengerGuide();
@@ -1357,6 +1358,16 @@
     settings.id = 'clinic-settings-view';
     settings.className = 'clinic-workspace-admin';
     settings.innerHTML = '<h1 tabindex="-1">Settings</h1><section class="clinic-panel"><h2>Account</h2><p id="clinic-settings-identity"></p><p>Workspace sign-in uses a code sent to your email.</p><button type="button" id="clinic-settings-signout" class="clinic-secondary">Sign out</button></section><section class="clinic-panel" id="clinic-settings-alerts"><h2>Staff alerts</h2><p id="clinic-settings-alert-note">Staff alert email is unavailable for this clinic.</p></section>';
+    const reporting = document.createElement('section');
+    reporting.id = 'clinic-settings-revenue';
+    reporting.className = 'clinic-panel';
+    reporting.innerHTML = '<h2>Clinic currency</h2><p>Set the currency for this location in Revenue Rescue.</p><button type="button" class="clinic-secondary">Open Revenue Rescue</button>';
+    reporting.querySelector('button').onclick = () => {
+      switchWorkspaceView('revenue',true);
+      byId('clinic-revenue-view').querySelector('h1').focus();
+    };
+    reporting.hidden = true;
+    settings.append(reporting);
     settings.querySelector('#clinic-settings-alerts').append(alertEmailForm);
     const ownerSupport = document.createElement('div');
     const operatorPanel = document.createElement('section');
@@ -1423,6 +1434,7 @@
     workspaceViews.links.profile.hidden = !canManageClinic;
     workspaceViews.profile.hidden = workspaceView !== 'profile';
     workspaceViews.settings.hidden = workspaceView !== 'settings';
+    byId('clinic-settings-revenue').hidden = !canManageClinic;
     workspaceViews.revenue.hidden = workspaceView !== 'revenue';
     byId('clinic-rescue').open = workspaceView === 'revenue';
     if (workspaceView === 'overview') loadOwnerRevenue();
@@ -2581,7 +2593,7 @@
           latest.appointment_at && Date.parse(latest.appointment_at) <= Date.now();
         if (hasVisitControls) {
           ClinicRescue.visitControls(row, {event, latest, visit, events:dailyEvents, client:state.client,
-            currency:state.visitCurrency,timezone:clinicTimeZone(event.location_id),
+            currency:()=>state.visitCurrency,timezone:clinicTimeZone(event.location_id),
             refresh:() => refreshActivity()});
         }
         const actions = visit ? [] : cancelled ? [['restored', 'Restore booking']] :
@@ -3400,7 +3412,7 @@
     try {
       const {data:eventKey,error} = walkin ? await state.client.rpc('record_clinic_walkin',{
         p_location:booking.locationId,p_submission:booking.id,p_name:patientName.value.trim(),p_service:service.value.trim(),
-        p_local_time:bookingTime,p_currency:booking.timeZone==='Asia/Bangkok' ? 'THB' : 'PHP'
+        p_local_time:bookingTime,p_currency:state.visitCurrency || ClinicRescue.defaultCurrency(booking.timeZone) || 'PHP'
       }) : await state.client.rpc('create_manual_clinic_booking',payload);
       if (manualBooking !== booking) return;
       if (error) {
@@ -3965,7 +3977,7 @@
       }
       void refreshSupportAlerts(locationId, generation);
       const openVisitReview = ClinicRescue.reviewQueue({
-        client:state.client,locationId,timezone,currency,candidates:()=>dailyEvents,refresh:()=>refreshActivity()
+        client:state.client,locationId,timezone,currency:()=>state.visitCurrency,candidates:()=>dailyEvents,refresh:()=>refreshActivity()
       });
       ClinicRescue.attributionReviews({client:state.client,locationId,timezone});
       const clinicName = state.locations.find(l=>l.id===locationId)?.name || '';
@@ -3974,7 +3986,9 @@
       openRequestedReport = false;
       byId('clinic-revenue-location').textContent = canManageClinic ? clinicName : '';
       ClinicRescue.reports({client:state.client,locationId,clinicName,manager:canManageClinic,owner:isClinicOwner,operationsAvailable,email:state.session?.user.email,
-        timezone,reportId:openReportHere && query.get('location')===locationId ? query.get('report') : null,
+        timezone,onCurrencySaved:currency=>{
+          if (byId('clinic-location').value===locationId) state.visitCurrency = currency;
+        },reportId:openReportHere && query.get('location')===locationId ? query.get('report') : null,
         openReview:(from,through)=>{
           switchWorkspaceView('daily',true);
           openVisitReview(from,through);

@@ -32,12 +32,12 @@ try {
       order by event_key,created_at desc,id desc;
     create table clinic_visit_completions(event_key text primary key,account_id uuid,location_id uuid,
       eden_event_key text unique,appointment_at timestamptz,completed_at timestamptz default now(),
-      amount_minor bigint,currency text,receipt_ref text,revision int,recorded_by uuid);
+      amount_minor bigint,currency text check (currency in ('PHP','THB','USD')),receipt_ref text,revision int,recorded_by uuid);
     create table clinic_rescue_private.visit_entries(event_key text,revision int,location_id uuid,
       eden_event_key text,amount_minor bigint,delta_minor bigint,currency text,receipt_ref text,
       recorded_by uuid,posted_at timestamptz default now(),primary key(event_key,revision));
     create table clinic_rescue_settings(location_id uuid primary key,account_id uuid,timezone text,
-      pilot_start date,cadence text,currency text,rate_bps int);
+      pilot_start date,cadence text,currency text check (currency in ('PHP','THB','USD')),rate_bps int);
     create table clinic_rescue_reports(id integer primary key,approved_at timestamptz,snapshot jsonb);
     create function clinic_rescue_private.eligible(e clinic_outcomes) returns boolean
     language sql immutable set search_path = '' as $$
@@ -54,6 +54,14 @@ try {
       ('${locationB}','${b}','Asia/Bangkok','2026-11-12','monthly','THB',2200);
     insert into clinic_rescue_reports values (1,'2026-11-19','{"share_minor":123}');
   `);
+  await db.exec(await readFile(new URL('../supabase/migrations/20261206114038_expand_clinic_reporting_currencies.sql',import.meta.url),'utf8'));
+  for (const currency of ['PHP','THB','USD','SGD','MYR','VND','JPY']) {
+    await db.query('update clinic_rescue_settings set currency=$1 where location_id=$2',[currency,locationB]);
+    await db.query('insert into clinic_visit_completions(event_key,currency) values ($1,$1)',[currency]);
+  }
+  await assert.rejects(db.query("update clinic_rescue_settings set currency='ZZZ'"),{code:'23514'});
+  await assert.rejects(db.query("insert into clinic_visit_completions(event_key,currency) values ('invalid','ZZZ')"),{code:'23514'});
+  await db.exec("delete from clinic_visit_completions; update clinic_rescue_settings set currency='THB' where timezone='Asia/Bangkok'");
   async function inquiry(key, channel, occurred, account = a, location = locationA, details = {}) {
     const kind = channel === 'ai_phone' ? 'call.followup_needed' : 'booking.requested';
     await db.query('insert into clinic_outcomes values ($1,$2,$3,$4,$5,$6,$7)',[key,account,location,channel,kind,occurred,details]);

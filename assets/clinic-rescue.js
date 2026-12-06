@@ -1,25 +1,43 @@
 /* Clinic Workspace visit recording and private owner reports. */
 const ClinicRescue = (() => {
   const el = (tag, text) => Object.assign(document.createElement(tag), {textContent: text ?? ''});
-  const currencies = ['PHP','THB','USD'];
+  const currencies = {
+    PHP:{name:'Philippine peso',symbol:'₱',digits:2},
+    THB:{name:'Thai baht',symbol:'฿',digits:2},
+    USD:{name:'US dollar',symbol:'$',digits:2},
+    SGD:{name:'Singapore dollar',symbol:'S$',digits:2},
+    MYR:{name:'Malaysian ringgit',symbol:'RM',digits:2},
+    VND:{name:'Vietnamese đồng',symbol:'₫',digits:0},
+    JPY:{name:'Japanese yen',symbol:'¥',digits:0}
+  };
+  const currencyOptions = Object.entries(currencies).map(([code,{name}])=>[code, name+' ('+code+')']);
+  const defaultCurrency = timezone => ({
+    'Asia/Manila':'PHP','Asia/Bangkok':'THB','Asia/Singapore':'SGD',
+    'Asia/Kuala_Lumpur':'MYR','Asia/Kuching':'MYR','Asia/Ho_Chi_Minh':'VND',
+    'Asia/Saigon':'VND','Asia/Tokyo':'JPY'
+  })[timezone] || '';
   const channels = {website_chat:'Website chat',facebook_messenger:'Facebook Messenger',ai_phone:'Missed call / AI phone'};
-  const money = (minor, currency) => new Intl.NumberFormat(undefined,{style:'currency',currency}).format(minor / 100);
+  const major = (minor, currency) => minor / 10 ** currencies[currency].digits;
+  const amountText = (minor, currency) => major(minor,currency).toFixed(currencies[currency].digits);
+  const money = (minor, currency) => new Intl.NumberFormat(undefined,{style:'currency',currency}).format(major(minor,currency));
   const maxMinor = 99999999999;
   function paymentAmounts(raw, currency) {
     const value = raw.trim();
     if (!value) return [null];
-    const marker = {PHP:'PHP|₱',THB:'THB|฿',USD:'USD|\\$'}[currency];
-    if (!marker) return [];
+    const unit = currencies[currency];
+    if (!unit) return [];
+    const {digits,symbol} = unit;
+    const marker = currency + '|' + symbol.replace(/[$]/g,'\\$') + (currency === 'JPY' ? '|￥' : '');
     const prefix = new RegExp('^(?:' + marker + ')\\s*','i');
     const suffix = new RegExp('\\s*(?:' + marker + ')$','i');
     const numeric = (prefix.test(value) ? value.replace(prefix,'') : value.replace(suffix,'')).replace(/[\u00a0\u202f]/g,' ');
     const amounts = new Set();
     function add(whole, fraction = '') {
-      const minor = Number(whole) * 100 + Number(fraction.padEnd(2,'0'));
+      const minor = Number(whole) * 10 ** digits + Number(fraction.padEnd(digits,'0'));
       if (Number.isSafeInteger(minor) && minor <= maxMinor) amounts.add(minor);
     }
     if (/^\d+$/.test(numeric)) add(numeric);
-    for (const separator of [',','.']) {
+    for (const separator of digits ? [',','.'] : []) {
       const index = numeric.lastIndexOf(separator);
       if (index < 0) continue;
       const whole = numeric.slice(0,index);
@@ -68,11 +86,11 @@ const ClinicRescue = (() => {
       form.className = 'clinic-appointment-editor';
       const amount = field(form,visit?.amount_minor != null ? 'Total paid by the patient so far' : 'Total paid by the patient so far (optional)',el('input'));
       Object.assign(amount,{type:'text',inputMode:'decimal',maxLength:40,placeholder:'e.g. 2500'});
-      if (visit?.amount_minor != null) { amount.value = (visit.amount_minor/100).toFixed(2); amount.required = true; }
+      if (visit?.amount_minor != null) { amount.value = amountText(visit.amount_minor,visit.currency); amount.required = true; }
       form.append(el('small',visit?.amount_minor != null ? 'Update the total received for this visit, including any later payments or refunds.' : 'Leave blank if the amount is unknown. Enter 0 for a free visit.'));
-      const currencyOptions = currencies.map(x=>[x,x]);
-      if (!visit?.currency && !currency) currencyOptions.unshift(['','Select the clinic currency']);
-      const unit = field(form,'Currency',select(currencyOptions,visit?.currency || currency || ''));
+      const clinicCurrency = (typeof currency === 'function' ? currency() : currency) || defaultCurrency(timezone);
+      const options = visit?.currency || clinicCurrency ? currencyOptions : [['','Select the clinic currency'],...currencyOptions];
+      const unit = field(form,'Currency',select(options,visit?.currency || clinicCurrency));
       unit.disabled = visit?.amount_minor != null;
       const receipt=field(form,'Receipt reference (optional)',el('input'));
       receipt.maxLength=80;receipt.value=visit?.receipt_ref || '';
@@ -98,17 +116,21 @@ const ClinicRescue = (() => {
       const choices = el('div');
       const feedback = messageBox();
       function updatePreview() {
+        const digits = currencies[unit.value]?.digits;
+        amount.inputMode = digits === 0 ? 'numeric' : 'decimal';
         const amounts = paymentAmounts(amount.value,unit.value);
         choices.replaceChildren();
         choices.hidden = amounts.length < 2;
         save.disabled = !unit.value || amounts.length !== 1 || (amounts[0] === null && amount.required);
         if (!unit.value) preview.textContent = 'Select the clinic currency to preview the amount.';
-        else if (!amounts.length) preview.textContent = 'Enter an amount with up to two decimal places in the selected currency.';
+        else if (!amounts.length) preview.textContent = digits === 0
+          ? 'Enter a whole amount in the selected currency.'
+          : 'Enter an amount with up to two decimal places in the selected currency.';
         else if (amounts.length > 1) {
           preview.textContent = 'Confirm the intended amount.';
           for (const minor of amounts) {
             choices.append(button('Use '+money(minor,unit.value),()=>{
-              amount.value = (minor/100).toFixed(2);
+              amount.value = amountText(minor,unit.value);
               updatePreview();
               save.focus();
             }));
@@ -167,8 +189,9 @@ const ClinicRescue = (() => {
     start.type='date'; start.required=true;
     start.value=settings?.pilot_start || initial?.effective_on || new Intl.DateTimeFormat('en-CA',{timeZone:ctx.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
     const cadence=field(form,'Results report frequency',select([['weekly','Weekly'],['fortnightly','Every two weeks'],['monthly','Monthly']],settings?.cadence || 'weekly'));
-    const currency=field(form,'Clinic currency',select([['','Select currency'],...currencies.map(x=>[x,x])],settings?.currency || ''));
+    const currency=field(form,'Clinic currency',select([['','Select currency'],...currencyOptions],settings?.currency || defaultCurrency(ctx.timezone)));
     currency.required=true;
+    form.append(el('small','This is the default for recording visit payments at this location and the currency used in Revenue Rescue reports.'));
     const rate=field(form,'Agreed Eden share (%)',el('input'));
     Object.assign(rate,{type:'number',step:'0.01',min:'0',max:'100',required:true,value:settings ? settings.rate_bps/100 : initial ? initial.rate_bps/100 : ''});
     start.disabled=rate.disabled=Boolean(settings || initial);
@@ -190,6 +213,7 @@ const ClinicRescue = (() => {
         const {error}=await ctx.client.rpc('configure_rescue_reports',{p_location:ctx.locationId,p_start:start.value,p_cadence:cadence.value,
           p_currency:currency.value,p_rate_bps:Math.round(rate.valueAsNumber*100),p_email_me:opt.checked});
         if(error) throw error;
+        ctx.onCurrencySaved?.(currency.value);
         await reload();
       } catch(err){feedback.textContent=err.message;} finally{save.disabled=false;}
     };
@@ -290,7 +314,7 @@ const ClinicRescue = (() => {
     link.remove();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  const csvAmount = minor => Number.isSafeInteger(minor) ? (minor/100).toFixed(2) : '';
+  const csvAmount = (minor,currency) => Number.isSafeInteger(minor) ? amountText(minor,currency) : '';
   function exportReport(r) {
     const s=r.snapshot;
     const settlement=r.kind==='settlement';
@@ -298,8 +322,8 @@ const ClinicRescue = (() => {
       ['Period start','Period end (inclusive)','Report','Status','Currency','Collections from Eden visits',
         'Eligible collections','Estimated Eden fee','Settled Eden fee','Credit toward future fees'],
       [r.period_start,priorDay(r.period_end),settlement?'Monthly settlement':'Results report',
-        r.approved_at?'Approved':'Draft',s.currency,csvAmount(s.collected_minor),csvAmount(s.eligible_minor),
-        csvAmount(s.estimated_share_minor),settlement?csvAmount(s.share_minor):'',settlement?csvAmount(s.credit_minor):'']
+        r.approved_at?'Approved':'Draft',s.currency,csvAmount(s.collected_minor,s.currency),csvAmount(s.eligible_minor,s.currency),
+        csvAmount(s.estimated_share_minor,s.currency),settlement?csvAmount(s.share_minor,s.currency):'',settlement?csvAmount(s.credit_minor,s.currency):'']
     ]);
   }
   function printSummary(card) {
@@ -580,7 +604,7 @@ const ClinicRescue = (() => {
           for(const r of rows.data) {
             const card=reportCard(history,ctx,r,load);
             if (r.kind==='settlement' && r.period_end<=today && Number.isSafeInteger(r.snapshot.collected_minor) && Number.isSafeInteger(r.snapshot.share_minor) &&
-                currencies.includes(r.snapshot.currency)) timeline.push({r,card});
+                Object.hasOwn(currencies,r.snapshot.currency)) timeline.push({r,card});
             if(r.id===wanted){selected=card;card.open=true;if(afterApproval && !r.approved_at)card.append(el('p','The figures changed. Review the updated draft before approving.'));}
           }
         }
@@ -757,5 +781,5 @@ const ClinicRescue = (() => {
     panel.ontoggle = ()=>{if (panel.open) void load();};
     if (panel.open) void load();
   }
-  return {visitControls,reports,reviewQueue,attributionReviews,overview};
+  return {visitControls,reports,reviewQueue,attributionReviews,overview,defaultCurrency};
 })();

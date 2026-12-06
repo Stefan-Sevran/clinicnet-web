@@ -133,7 +133,10 @@ try {
   const { window:win } = dom;
   const document = win.document;
   const api = win.eval(rescue + '\nClinicRescue');
-  const coin = (minor,currency) => new win.Intl.NumberFormat(undefined,{style:'currency',currency}).format(minor/100);
+  const coin = (minor,currency) => {
+    const formatter = new win.Intl.NumberFormat(undefined,{style:'currency',currency});
+    return formatter.format(minor / 10 ** formatter.resolvedOptions().maximumFractionDigits);
+  };
   const appointment = '2026-11-19T04:00:00Z';
   const early = '2026-11-19T03:00:00Z';
   const late = '2026-11-19T05:00:00Z';
@@ -188,6 +191,15 @@ try {
   await payment('5.000','PHP',500,{confirm:true});
   await payment('฿5,000.25','THB',500025);
   await payment('USD 5.000,25','USD',500025);
+  await payment('S$85.90','SGD',8590);
+  await payment('RM85.90','MYR',8590);
+  await payment('850.000 ₫','VND',850000);
+  await payment('¥5,000','JPY',5000);
+  await payment(undefined,'JPY',5000,{visit:{currency:'JPY',amount_minor:5000,revision:1}});
+  await payment('¥5000.50','JPY',null,{invalid:true});
+  await payment('₫5000,50','VND',null,{invalid:true});
+  assert.equal(api.defaultCurrency('Asia/Manila'),'PHP');
+  assert.equal(api.defaultCurrency('Asia/Bangkok'),'THB');
   await payment('0','THB',0);
   await payment('','PHP',null);
   await payment('0','THB',0,{visit:{currency:'THB',amount_minor:200,revision:1}});
