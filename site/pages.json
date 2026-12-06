@@ -37,7 +37,7 @@
     ],
     "scripts": [
       "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js",
-      "/assets/clinic-rescue.js?v=clinic-currencies-1",
+      "/assets/clinic-rescue.js?v=revenue-disclosure-1",
       "/assets/clinic-operations.js?v=3",
       "/assets/clinic.js?v=clinic-currencies-1"
     ]

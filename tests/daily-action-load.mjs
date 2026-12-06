@@ -270,7 +270,11 @@ try {
   const figures = reports.querySelector('.clinic-rescue-current');
   assert.match(figures.textContent,/Revenue rescued.*Clinic keeps.*Eden fee.*15%/s);
   assert.ok(figures.textContent.includes(coin(period.collected_minor-period.estimated_share_minor,'PHP')));
-  for (let i=0;i<100 && !figures.textContent.includes('1 visit needs');i++) await pause(10);
+  const explanation = figures.querySelector('.clinic-rescued-revenue-lead details');
+  assert.equal(explanation.querySelector('summary').textContent,'What counts?');
+  assert.equal(explanation.open,false);
+  assert.match(explanation.textContent,/Recorded payments linked to eligible Eden requests/);
+  for (let i=0;i<100 && !figures.textContent.includes('1 Eden visit needs review');i++) await pause(10);
   figures.querySelector('.clinic-report-review button').click();
   assert.deepEqual(reviewLink,[[period.period_start,period.through]]);
   const [visits,settlement] = [...reports.querySelectorAll('details')].filter(d=>d.firstChild.textContent.startsWith('View counted visits'));

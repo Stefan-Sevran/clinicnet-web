@@ -264,17 +264,22 @@ const ClinicRescue = (() => {
     const rate = Number.isInteger(period.rate_bps) ? ' · ' + period.rate_bps/100 + '%' : '';
     const lead = el('div');
     lead.className = 'clinic-rescued-revenue-lead';
-    lead.append(el('span','Revenue rescued'),el('strong',money(period.collected_minor,period.currency)),
-      el('small','Recorded payments from Eden-attributed visits'));
+    const breakdown = el('details');
+    const explanation = el('summary');
+    explanation.append(el('small','What counts?'));
+    breakdown.append(explanation,el('small','Recorded payments linked to eligible Eden requests.'));
+    if (Number.isSafeInteger(fee) && period.eligible_minor != null && period.eligible_minor !== period.collected_minor) {
+      const feeNote = el('div');
+      feeNote.append(el('small','Eden fees apply to eligible payments after the free pilot.'));
+      breakdown.append(feeNote);
+    }
+    lead.append(el('span','Revenue rescued'),el('strong',money(period.collected_minor,period.currency)),breakdown);
     block.append(lead);
     if (Number.isSafeInteger(fee)) {
       block.append(metricList([
         [estimated ? 'Clinic keeps (est.)' : 'Clinic keeps after Eden fee',period.collected_minor-fee],
         [(estimated ? 'Eden fee (est.)' : 'Eden fee') + rate,fee]
       ],period.currency));
-      if (period.eligible_minor != null && period.eligible_minor !== period.collected_minor) {
-        block.append(el('small','Eden fees apply to eligible paid-period collections.'));
-      }
     }
     return block;
   }
@@ -290,8 +295,8 @@ const ClinicRescue = (() => {
         });
         if (error || !Number.isInteger(data?.open_count)) throw error || Error('Review count unavailable');
         const count = data.open_count;
-        section.replaceChildren(el('small',count ? count+' '+(count===1?'visit needs':'visits need')+' completion or payment review.' :
-          'No visits or payments to review for these appointment dates.'));
+        section.replaceChildren(el('small',count ? count+' '+(count===1?'Eden visit needs':'Eden visits need')+' review.' :
+          'No Eden visits to review.'));
         if (count && ctx.openReview) {
           const open = button('Review visits',()=>ctx.openReview(from,through));
           open.className = 'clinic-secondary';
