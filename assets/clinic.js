@@ -2294,7 +2294,7 @@
       ? event.details.privateVisitFeedback.score : null;
     const completedAgo = Date.now() - Date.parse(visit?.completed_at);
     const feedbackDue = Boolean(reference && !privateFeedback && Date.parse(visit?.appointment_at) === Date.parse(latest.appointment_at) &&
-      completedAgo >= 3600000 && completedAgo <= 7 * 86400000);
+      completedAgo >= 2 * 3600000 && completedAgo <= 7 * 86400000);
     const stateKey = [latest.appointment_at, href, reference, reminderDue, timeUntil > 86400000,
       plansToAttend, privateFeedback, feedbackDue].join('|');
     if (previousPanel?.dataset.stateKey === stateKey) {
@@ -2478,6 +2478,8 @@
         note.textContent = 'Fictional setup test · No appointment created';
         row.append(note);
       } else if (needsFollowup) {
+        const patientRescheduled = event.channel === 'facebook_messenger' &&
+          latest?.recorded_action === 'rescheduled' && latest.actor_user_id === null;
         const details = document.createElement('details');
         details.className = 'clinic-inbox-detail';
         details.open = previous?.querySelector('.clinic-inbox-detail')?.open || false;
@@ -2507,13 +2509,27 @@
         }
         if (event.details?.requestedTime) {
           const timing = document.createElement('small');
-          timing.textContent = 'Requested time · ' + event.details.requestedTime;
-          row.append(timing);
+          timing.textContent = (patientRescheduled ? 'Original requested time' : 'Requested time') +
+            ' · ' + event.details.requestedTime;
+          (patientRescheduled ? details : row).append(timing);
         }
         if (event.details?.backupRequestedTime && event.details.backupRequestedTime !== event.details.requestedTime) {
           const backup = document.createElement('small');
           backup.textContent = 'Backup time · ' + event.details.backupRequestedTime;
-          row.append(backup);
+          (patientRescheduled ? details : row).append(backup);
+        }
+        if (patientRescheduled) {
+          const change = document.createElement('small');
+          change.textContent = 'Patient rescheduled via Messenger';
+          const priorTime = Date.parse(latest.previous_appointment_at);
+          if (Number.isFinite(priorTime) && Number.isFinite(appointmentTime)) {
+            const day = new Intl.DateTimeFormat('en-CA', { dateStyle: 'short', timeZone });
+            const timeStyle = { timeStyle: 'short', timeZone };
+            const format = new Intl.DateTimeFormat(undefined, day.format(priorTime) === day.format(appointmentTime)
+              ? timeStyle : { ...timeStyle, dateStyle: 'medium' });
+            change.textContent += ' · ' + format.format(priorTime) + ' → ' + format.format(appointmentTime);
+          }
+          row.append(change);
         }
         if (event.details?.demo !== true) appendPatientDetails(details, event.details);
         const alert = document.createElement('small');
@@ -3856,7 +3872,7 @@
     }).map(item => item.event_key);
     const feedbackReady = visits.filter(visit => {
       const elapsed = now - Date.parse(visit.completed_at);
-      return elapsed >= 3600000 && elapsed <= 7 * 86400000;
+      return elapsed >= 2 * 3600000 && elapsed <= 7 * 86400000;
     }).map(visit => visit.event_key);
     const signature = JSON.stringify([accountId, locationId, date, inbox, bookings, followups, visits,
       visitRecordsAvailable, dueAppointments, feedbackReady,

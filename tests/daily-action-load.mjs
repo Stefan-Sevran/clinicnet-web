@@ -27,13 +27,16 @@ for (const requestedLocation of [null, locationId, 'other']) {
       details:{patientName:'Test patient',contact:'555 555 5555',service:'Consultation'}};
     const second = {event_key:'handled',account_id:accountId,location_id:locationId,channel:'website_chat',
       kind:'inquiry.followup_needed',summary:'Completed follow-up',occurred_at:'2026-11-20T05:00:00Z',details:{}};
+    const moved = {event_key:'moved',account_id:accountId,location_id:locationId,channel:'facebook_messenger',
+      kind:'booking.requested',summary:'Messenger booking request',occurred_at:'2026-11-18T04:00:00Z',
+      details:{service:'Cleaning',requestedTime:'December 7 at 4 PM'}};
     win.fetch = async raw => {
       const request = new URL(raw);
       const responses = {
         '/clinic/public-config':{supabaseUrl:'https://example.test',publishableKey:'fixture'},
         '/clinic/accounts':[{id:accountId,name:'Demo clinic'}],
         '/clinic/locations':[{id:locationId,name:'Cebu fixture',timezone:'Asia/Manila'}],
-        '/clinic/bookings':[], '/clinic/inbox':[second,first], '/clinic/connections':[{channel:'website_chat',status:'connected'}]
+        '/clinic/bookings':[], '/clinic/inbox':[second,first,moved], '/clinic/connections':[{channel:'website_chat',status:'connected'}]
       };
       assert.ok(Object.hasOwn(responses,request.pathname),request.pathname);
       calls.push(request);
@@ -43,9 +46,11 @@ for (const requestedLocation of [null, locationId, 'other']) {
       auth:{getSession:async()=>({data:{session:{access_token:'fixture',user:{id:'owner',email:'owner@example.test'}}}}),onAuthStateChange(){}},
       rpc:async()=>({data:[]}),
       from(table){
-        const builder = {select:()=>builder,eq:()=>builder,order:()=>builder,
+        const builder = {select:()=>builder,eq:()=>builder,order:()=>builder,in:()=>builder,
           maybeSingle:async()=>({data:table==='clinic_memberships'?{role:'owner'}:null}),
-          then(resolve){resolve({data:table==='clinic_followup_states'?[{event_key:'handled',action:'handled'}]:[]});}};
+          then(resolve){resolve({data:table==='clinic_followup_states'?[{event_key:'handled',action:'handled'},
+            {event_key:'moved',action:'booked',recorded_action:'rescheduled',actor_user_id:null,
+              previous_appointment_at:'2026-12-07T08:00:00Z',appointment_at:'2026-12-07T02:00:00Z'}]:[]});}};
         return builder;
       }
     })};
@@ -66,6 +71,10 @@ for (const requestedLocation of [null, locationId, 'other']) {
       const details = cards[0].querySelector('.clinic-inbox-detail');
       assert.equal(details.open,false);
       assert.ok(details.textContent.includes('Test patient'));
+      const movedCard = cards.find(card=>card.dataset.eventKey==='moved');
+      assert.match(movedCard.textContent,/Patient rescheduled via Messenger · .*4:00.* → .*10:00/);
+      assert.match(movedCard.querySelector('.clinic-inbox-detail').textContent,/Original requested time · December 7 at 4 PM/);
+      assert.ok([...movedCard.children].every(child=>!child.matches('small') || !child.textContent.includes('Original requested time')));
       win.document.querySelector('#clinic-daily-attention').click();
       assert.equal(win.document.querySelectorAll('#clinic-inbox article').length,1);
     }
