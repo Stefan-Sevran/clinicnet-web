@@ -2289,14 +2289,19 @@
     const version = Date.parse(latest.created_at);
     const reference = /^[a-f0-9]{64}$/.test(event.event_key) && Number.isFinite(version)
       ? event.event_key.slice(0, 12) + '-' + version : '';
-    const plansToAttend = event.details?.attendanceAcknowledgment?.version === version;
+    const checkin = event.details?.patientVisitCheckIn;
+    const checkinStatus = checkin?.version === version ? {
+      visited: 'Patient confirmed attendance',
+      missed: 'Patient reported missing the visit'
+    }[checkin.status] : '';
+    const plansToAttend = !checkinStatus && event.details?.attendanceAcknowledgment?.version === version;
     const privateFeedback = event.details?.privateVisitFeedback?.version === version
       ? event.details.privateVisitFeedback.score : null;
     const completedAgo = Date.now() - Date.parse(visit?.completed_at);
     const feedbackDue = Boolean(reference && !privateFeedback && Date.parse(visit?.appointment_at) === Date.parse(latest.appointment_at) &&
       completedAgo >= 2 * 3600000 && completedAgo <= 7 * 86400000);
     const stateKey = [latest.appointment_at, href, reference, reminderDue, timeUntil > 86400000,
-      plansToAttend, privateFeedback, feedbackDue].join('|');
+      plansToAttend, checkinStatus, privateFeedback, feedbackDue].join('|');
     if (previousPanel?.dataset.stateKey === stateKey) {
       return previousPanel;
     }
@@ -2375,7 +2380,8 @@
         ' followed by your score. For example, RATE ' + reference + ' 4. You’re welcome to add a suggestion in a separate reply.'));
     }
     if (messengerLink) actions.append(messengerLink);
-    for (const text of [plansToAttend ? 'Plans to attend' : '', privateFeedback ? 'Private feedback · ' + privateFeedback + '/5' : '']) {
+    for (const text of [checkinStatus || (plansToAttend ? 'Plans to attend' : ''),
+      privateFeedback ? 'Private feedback · ' + privateFeedback + '/5' : '']) {
       if (!text) continue;
       const status = document.createElement('small');
       status.textContent = text;
