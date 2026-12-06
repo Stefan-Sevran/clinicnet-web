@@ -234,6 +234,51 @@ const ClinicRescue = (() => {
   function revenueValues(gross, fee, feeLabel='Eden fee', netLabel='Net revenue') {
     return [['Booking revenue',gross],[feeLabel,fee],[netLabel,gross-fee]];
   }
+  function rescuedRevenue(period, fee, estimated = true) {
+    const block = el('div');
+    block.className = 'clinic-rescued-revenue';
+    const rate = Number.isInteger(period.rate_bps) ? ' · ' + period.rate_bps/100 + '%' : '';
+    const lead = el('div');
+    lead.className = 'clinic-rescued-revenue-lead';
+    lead.append(el('span','Revenue rescued'),el('strong',money(period.collected_minor,period.currency)),
+      el('small','Recorded payments from Eden-attributed visits'));
+    block.append(lead);
+    if (Number.isSafeInteger(fee)) {
+      block.append(metricList([
+        [estimated ? 'Clinic keeps (est.)' : 'Clinic keeps after Eden fee',period.collected_minor-fee],
+        [(estimated ? 'Eden fee (est.)' : 'Eden fee') + rate,fee]
+      ],period.currency));
+      if (period.eligible_minor != null && period.eligible_minor !== period.collected_minor) {
+        block.append(el('small','Eden fees apply to eligible paid-period collections.'));
+      }
+    }
+    return block;
+  }
+  function visitReviewSummary(ctx, from, through) {
+    const section = el('div');
+    section.className = 'clinic-report-review';
+    section.setAttribute('aria-live','polite');
+    async function load() {
+      section.replaceChildren(el('small','Checking visits and payments to review…'));
+      try {
+        const {data,error} = await ctx.client.rpc('clinic_visit_review_queue',{
+          p_location:ctx.locationId,p_from:from,p_through:through,p_view:'summary'
+        });
+        if (error || !Number.isInteger(data?.open_count)) throw error || Error('Review count unavailable');
+        const count = data.open_count;
+        section.replaceChildren(el('small',count ? count+' '+(count===1?'visit needs':'visits need')+' completion or payment review.' :
+          'No visits or payments to review for these appointment dates.'));
+        if (count && ctx.openReview) {
+          const open = button('Review visits',()=>ctx.openReview(from,through));
+          open.className = 'clinic-secondary';
+          section.append(open);
+        }
+      } catch {
+        section.replaceChildren(el('small','Visit review count could not be checked.'),button('Retry',load));
+      }
+    }
+    return {section,load};
+  }
   function csvDownload(name, rows) {
     const csv = rows.map(row => row.map(value => '"' + String(value ?? '').replaceAll('"','""') + '"').join(',')).join('\r\n');
     const url = URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
@@ -388,28 +433,32 @@ const ClinicRescue = (() => {
     activity.className='clinic-report-activity';
     for (const [name,count] of [...counts.map(([channel,n])=>[channels[channel] || channel,n]),
       ['Confirmed requests',s.confirmed],['Open follow-ups',s.outstanding],['Completed visits',s.completed],
-      ['Visits linked to Eden',s.attributed],['Visits awaiting payment amount',s.amount_pending]]) {
+      ['Visits linked to Eden',s.attributed]]) {
       if (count==null) continue;
       const row=el('div');row.append(el('dt',name),el('dd',count));activity.append(row);
     }
+    const through = priorDay(r.period_end);
     card.append(brand,el('h3','Revenue Rescue Report'),
-      el('p',ctx.clinicName+' · '+periodLabel({period_start:r.period_start,through:priorDay(r.period_end)})),activity);
+      el('p',ctx.clinicName+' · '+periodLabel({period_start:r.period_start,through})));
     if(s.other_currency) card.append(el('p',s.other_currency+' visits recorded in another currency. Review separately.'));
     const totals=el('div');totals.className='clinic-rescue-totals';
-    if (settlement || s.estimated_share_minor != null) {
-      const fee = settlement ? s.share_minor : s.estimated_share_minor;
-      totals.append(metricList(revenueValues(s.collected_minor,fee,settlement?'Eden fee':'Eden fee (est.)',
-        settlement?'Net revenue':'Net revenue (est.)'),s.currency));
-    } else totals.append(el('strong','Booking revenue · '+money(s.collected_minor,s.currency)));
+    totals.append(rescuedRevenue(s,s.estimated_share_minor ?? (settlement ? s.share_minor : null),s.estimated_share_minor != null));
+    if (settlement) totals.append(el('p','Eden amount due · '+money(s.share_minor,s.currency)));
     if(settlement && s.credit_minor>0) totals.append(el('p','Credit for future Eden fees · '+money(s.credit_minor,s.currency)));
     if (settlement && s.estimated_share_minor != null) {
       const adjustment = s.share_minor - s.credit_minor - s.estimated_share_minor;
-      if (adjustment) totals.append(
-        el('p','Estimated fees for this period · '+money(s.estimated_share_minor,s.currency)),
-        el('p','Adjustment for earlier periods and settlement rounding · '+money(adjustment,s.currency)));
+      if (adjustment) totals.append(el('p','Adjustment for earlier periods and settlement rounding · '+money(adjustment,s.currency)));
     }
     countedVisits(totals,s.counted_visits,s.currency,ctx.timezone);
     card.append(totals);
+    if (!r.approved_at) {
+      const summary = visitReviewSummary(ctx,r.period_start,through);
+      card.append(summary.section);
+      card.addEventListener('toggle',()=>{if(card.open) void summary.load();});
+    } else if (s.amount_pending) {
+      card.append(el('small',s.amount_pending+' visits had no recorded payment amount when this report was saved.'));
+    }
+    card.append(activity);
     if (!Array.isArray(s.counted_visits) && r.approved_at) {
       card.append(el('small','This report shows the totals and evidence saved at approval.'));
     }
@@ -477,11 +526,14 @@ const ClinicRescue = (() => {
         button('Retry',()=>overview({client,locationId,valid,read})));
     }
   }
-  function currentCard(host, period, timezone) {
+  function currentCard(host, period, ctx) {
     const card=el('section');card.className='clinic-panel clinic-rescue-current';
     card.append(el('h2','Current period so far'),el('p',periodLabel(period)));
-    card.append(metricList(revenueValues(period.collected_minor,period.estimated_share_minor,'Eden fee (est.)','Net revenue (est.)'),period.currency));
-    countedVisits(card,period.counted_visits,period.currency,timezone);
+    card.append(rescuedRevenue(period,period.estimated_share_minor));
+    const summary = visitReviewSummary(ctx,period.period_start,period.through);
+    card.append(summary.section);
+    void summary.load();
+    countedVisits(card,period.counted_visits,period.currency,ctx.timezone);
     host.append(card);
   }
   let panelSequence=0;
@@ -509,8 +561,14 @@ const ClinicRescue = (() => {
           if(currentPeriod.error) box.append(el('p','Current figures could not be loaded.'),button('Retry current figures',()=>load()));
           else if(currentPeriod.data) {
             through=currentPeriod.data.through;
-            currentCard(box,currentPeriod.data,ctx.timezone);
+            currentCard(box,currentPeriod.data,ctx);
           }
+        } else {
+          const unconfigured = el('section');
+          unconfigured.className = 'clinic-panel clinic-rescue-current';
+          unconfigured.append(el('h2','Revenue rescued'),
+            el('p','Set up reporting below to see recorded collections and the Eden fee.'));
+          box.append(unconfigured);
         }
         if(prefs.data && !rows.data.length) box.append(el('p','Your first results report will appear after the seven-day pilot.'));
         let selected;
@@ -547,37 +605,124 @@ const ClinicRescue = (() => {
     if(ctx.reportId && !panel.open) panel.open=true;
     else if(panel.open) void load();
   }
-  let pendingVersion=0;
-  function pending({client,locationId,timezone,candidates,refresh}) {
-    const version=++pendingVersion;
-    const panel=document.getElementById('clinic-pending-visits');
-    const host=panel.querySelector('div');
-    let page=0;
+  let queueVersion = 0;
+  let queuePeriod;
+  function reviewQueue({client,locationId,timezone,currency,candidates,refresh}) {
+    const version = ++queueVersion;
+    const panel = document.getElementById('clinic-pending-visits');
+    const host = panel.querySelector('div');
+    if (queuePeriod?.locationId !== locationId) queuePeriod = null;
+    let page = 0;
+    let resolved = false;
+    let request = 0;
+    const labels = {
+      patient_attended:'Patient says they attended · confirm visit',
+      patient_missed:'Patient says they missed it · confirm outcome',
+      confirm_visit:'Confirm whether the visit took place',
+      payment_unknown:'Visit complete · payment amount unknown',
+      unpaid:'Visit complete · confirmed unpaid',
+      missed:'Clinic confirmed missed visit',
+      free:'Clinic confirmed free visit'
+    };
+    function reset(nextResolved) {
+      resolved = nextResolved;
+      page = 0;
+      void load();
+    }
+    function patientRow(item) {
+      const {event,visit,status} = item;
+      const row = el('article');
+      row.className = 'clinic-event clinic-visit-review-row';
+      row.append(el('strong',event.details?.patientName || event.summary || 'Visit'),
+        el('small',[visitTime(item.appointment_at,timezone),event.details?.service,channels[event.channel]].filter(Boolean).join(' · ')),
+        el('p',labels[status] || 'Review visit'));
+      const actions = el('div');
+      actions.className = 'clinic-appointment-actions';
+      if (status !== 'missed') visitControls(actions,{
+        event,latest:item,visit,events:candidates(),client,currency,timezone,refresh
+      });
+      const feedback = messageBox();
+      function decision(label, value) {
+        const control = button(label,async()=>{
+          const buttons = [...actions.querySelectorAll('button')].filter(node=>!node.disabled);
+          for (const node of buttons) node.disabled = true;
+          feedback.textContent = '';
+          let saved = false;
+          try {
+            const {error} = await client.rpc('resolve_clinic_visit_review',{
+              p_location:locationId,p_event:event.event_key,p_booking_revision:item.booking_revision,
+              p_visit_revision:visit?.revision ?? null,p_decision:value
+            });
+            if (error) throw error;
+            saved = true;
+            page = 0;
+            await load();
+          } catch(err) {
+            feedback.textContent = saved ? 'Decision saved. Refresh to see it in the queue.' :
+              (err.message || 'Could not save the decision.');
+          } finally {
+            for (const node of buttons) node.disabled = false;
+          }
+        });
+        control.className = 'clinic-secondary';
+        actions.append(control);
+      }
+      if (item.booking_revision) {
+        if (status === 'missed') decision('Return to review','reopen');
+        else if (!visit) decision('Mark missed','missed');
+        else if (visit.amount_minor == null) {
+          if (status !== 'unpaid') decision('Mark unpaid','unpaid');
+          decision('Mark free visit','free');
+        }
+      }
+      row.append(actions,feedback);
+      return row;
+    }
     async function load() {
+      const current = ++request;
       host.replaceChildren(el('p','Loading visits…'));
       try {
-        const {data,error}=await client.from('clinic_visit_completions')
-          .select('*,event:clinic_outcomes!clinic_visit_completions_event_key_fkey(event_key,account_id,location_id,channel,summary,details,occurred_at)')
-          .eq('location_id',locationId).is('amount_minor',null).order('completed_at').order('event_key').range(page*20,page*20+20);
-        if(version!==pendingVersion) return;
-        if(error) throw error;
-        host.replaceChildren();
-        for(const v of data.slice(0,20)) {
-          if(!v.event) continue;
-          const row=el('article');row.className='clinic-event';
-          row.append(el('strong',v.event.details?.patientName || v.event.summary),
-            el('small',visitTime(v.appointment_at,timezone)+' · '+(v.event.details?.service || 'Visit')));
-          visitControls(row,{visit:v,event:v.event,latest:v,events:candidates(),client,currency:v.currency,timezone,refresh});
-          host.append(row);
+        const {data,error} = await client.rpc('clinic_visit_review_queue',{
+          p_location:locationId,p_from:queuePeriod?.from ?? null,p_through:queuePeriod?.through ?? null,
+          p_view:resolved?'resolved':'open',p_offset:page*20
+        });
+        if (version !== queueVersion || current !== request) return;
+        if (error || !Array.isArray(data?.rows)) throw error || Error('Visit review queue unavailable.');
+        panel.querySelector('summary').textContent = 'Visits to review (' + data.open_count + ')';
+        const toolbar = el('div');
+        toolbar.className = 'clinic-appointment-actions clinic-visit-review-toolbar';
+        if (queuePeriod) {
+          toolbar.append(el('small','Eden-attributed appointments · '+periodLabel({
+            period_start:queuePeriod.from,through:queuePeriod.through
+          })),button('Show all dates',()=>{queuePeriod=null;reset(false);}));
         }
-        if(!data.length) host.append(el('p','All completed visits have an amount recorded.'));
-        if(page>0) host.append(button('Previous visits',()=>{page--;void load();}));
-        if(data.length>20) host.append(button('More visits',()=>{page++;void load();}));
-      } catch(err) {if(version===pendingVersion)host.replaceChildren(el('p',err.message),button('Retry',load));}
+        toolbar.append(button(resolved?'Show visits to review':'Show resolved',()=>reset(!resolved)));
+        host.replaceChildren(toolbar);
+        for (const item of data.rows.slice(0,20)) host.append(patientRow(item));
+        if (!data.rows.length) host.append(el('p',resolved?'No missed or free visits to show.':'No visits or payments to review.'));
+        if (page>0) host.append(button('Previous visits',()=>{page--;void load();}));
+        if (data.rows.length>20) host.append(button('More visits',()=>{page++;void load();}));
+      } catch(err) {
+        if (version === queueVersion && current === request) {
+          panel.querySelector('summary').textContent = 'Visits to review';
+          host.replaceChildren(el('p',err.message || 'Could not load visits.'),button('Retry',load));
+        }
+      }
     }
+    panel.querySelector('summary').textContent = 'Visits to review';
     host.replaceChildren();
-    panel.ontoggle=()=>{if(panel.open)void load();};
-    if(panel.open)void load();
+    panel.ontoggle = ()=>{if(panel.open) void load();};
+    if (panel.open) void load();
+    return (from,through)=>{
+      queuePeriod = from && through ? {locationId,from,through} : null;
+      if (!panel.open) {
+        resolved = false;
+        page = 0;
+        panel.open = true;
+      } else reset(false);
+      panel.querySelector('summary').focus();
+      panel.scrollIntoView({block:'nearest'});
+    };
   }
   let reviewVersion = 0;
   function attributionReviews({client,locationId,timezone}) {
@@ -612,5 +757,5 @@ const ClinicRescue = (() => {
     panel.ontoggle = ()=>{if (panel.open) void load();};
     if (panel.open) void load();
   }
-  return {visitControls,reports,pending,attributionReviews,overview};
+  return {visitControls,reports,reviewQueue,attributionReviews,overview};
 })();

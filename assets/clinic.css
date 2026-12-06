@@ -1046,6 +1046,30 @@ body.clinic-workspace-signed-in #clinic-dashboard .clinic-inbox-filters button[a
 .clinic-report-activity { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr)); gap: .45rem .9rem; }
 .clinic-report-activity dt { font-size: .82rem; color: #62637b; }
 .clinic-report-activity dd { margin: .2rem 0 0; font-weight: 700; }
+.clinic-rescued-revenue-lead {
+  display: grid;
+  gap: .3rem;
+  padding: 1rem;
+  border-radius: .8rem;
+  background: #f2ecff;
+  color: #26154c;
+}
+.clinic-rescued-revenue-lead > span { font-weight: 700; }
+.clinic-rescued-revenue-lead > strong {
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.clinic-report-review {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem;
+  margin-block: .65rem;
+}
+.clinic-visit-review-toolbar, .clinic-visit-review-row { margin-block: .5rem; }
+.clinic-visit-review-row p { margin-block: .2rem; }
 .clinic-report-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); max-width: 38rem; margin-top: 1rem; }
 .clinic-report-actions > button { justify-self: stretch; }
 .clinic-report-approve { grid-column: 1 / -1; }

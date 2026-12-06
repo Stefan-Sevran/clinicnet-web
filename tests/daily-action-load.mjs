@@ -170,9 +170,24 @@ try {
     eligible_minor:1300000,collected_minor:1400000,estimated_share_minor:195000,counted_visits:counted};
   const historical = {id:reportId,kind:'settlement',period_start:'2026-10-01',period_end:'2026-11-01',approved_at:early,
     snapshot:{...period,share_minor:195000,channels:{},entries:[]}};
+  let resolvedMissed = false;
+  const reportedVisit = {
+    appointment_at:appointment,booking_revision:early,status:'patient_attended',visit:null,
+    event:{event_key:'patient-reply',location_id:locationId,channel:'facebook_messenger',
+      summary:'Test visit',occurred_at:early,details:{service:'Cleaning'}}
+  };
   const client = {
     async rpc(name,args) {
       privateCalls.push([name,args]);
+      if (name==='resolve_clinic_visit_review') {
+        resolvedMissed = args.p_decision==='missed';
+        return {data:null};
+      }
+      if (name==='clinic_visit_review_queue') return {data:{
+        open_count:resolvedMissed?0:1,
+        rows:args.p_view==='summary'?[]:args.p_view==='resolved' && resolvedMissed?
+          [{...reportedVisit,status:'missed'}]:!resolvedMissed?[reportedVisit]:[]
+      }};
       return {data:name==='current_rescue_period' ? period : name==='clinic_visit_attribution_reviews' ?
         [{reference:'Review fixture',channel:'website_chat',inquiry_at:late,visit_at:appointment}] : null};
     },
@@ -199,9 +214,16 @@ try {
   const reports = document.querySelector('#clinic-rescue');
   assert.equal(reports.hidden,true);
   assert.equal(privateCalls.length,0);
-  api.reports({...ownerCtx,manager:true});
+  const reviewLink = [];
+  api.reports({...ownerCtx,manager:true,openReview:(...dates)=>reviewLink.push(dates)});
   reports.open = true;
   for (let i=0;i<100 && !reports.textContent.includes('Current period so far');i++) await pause(10);
+  const figures = reports.querySelector('.clinic-rescue-current');
+  assert.match(figures.textContent,/Revenue rescued.*Clinic keeps.*Eden fee.*15%/s);
+  assert.ok(figures.textContent.includes(coin(period.collected_minor-period.estimated_share_minor,'PHP')));
+  for (let i=0;i<100 && !figures.textContent.includes('1 visit needs');i++) await pause(10);
+  figures.querySelector('.clinic-report-review button').click();
+  assert.deepEqual(reviewLink,[[period.period_start,period.through]]);
   const [visits,settlement] = [...reports.querySelectorAll('details')].filter(d=>d.firstChild.textContent.startsWith('View counted visits'));
   visits.open = true;
   for (const minor of [195000,75000,120000]) {
@@ -230,6 +252,21 @@ try {
   for (let i=0;i<100 && !reviews.textContent.includes('Review fixture');i++) await pause(10);
   assert.match(reviews.textContent,/Review fixture.*Website chat/s);
   assert.match(reviews.textContent,/Payments are still recorded/);
+  api.reviewQueue({...ownerCtx,candidates:()=>[],refresh:async()=>{}});
+  const queue = document.querySelector('#clinic-pending-visits');
+  queue.open = true;
+  for (let i=0;i<100 && !queue.textContent.includes('Patient says they attended');i++) await pause(10);
+  assert.match(queue.textContent,/Visits to review \(1\).*Patient says they attended/s);
+  const queueButton = label=>[...queue.querySelectorAll('button')].find(node=>node.textContent===label);
+  queueButton('Mark missed').click();
+  for (let i=0;i<100 && !queue.textContent.includes('Visits to review (0)');i++) await pause(10);
+  assert.match(queue.textContent,/Visits to review \(0\)/);
+  queueButton('Show resolved').click();
+  for (let i=0;i<100 && !queueButton('Return to review');i++) await pause(10);
+  assert.match(queue.textContent,/Clinic confirmed missed visit/);
+  queueButton('Return to review').click();
+  await pause(10);
+  assert.equal(resolvedMissed,false);
   assert.ok(privateCalls.every(([,args])=>args.p_location===locationId));
   console.log('PASS payment previews, confirmed amounts, counted visits, and attribution review display.');
 } finally {

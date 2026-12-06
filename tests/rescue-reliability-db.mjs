@@ -178,9 +178,58 @@ try {
   assert.equal(ownerPeriod.currency,'PHP');
   assert.equal(ownerPeriod.rate_bps,1500);
   assert.ok(Array.isArray(ownerPeriod.counted_visits));
+  await db.exec('reset role');
+  await db.exec(`
+    alter table clinic_locations add column timezone text default 'Asia/Manila';
+    alter table clinic_outcomes add column summary text;
+    create table clinic_native_calendar_entries(source_event_key text,location_id uuid,starts_at timestamptz,
+      ends_at timestamptz,cancelled boolean default false);
+  `);
+  const visitReviewMigration = await readFile(new URL('../supabase/migrations/20261206061139_revenue_rescue_visit_review.sql',import.meta.url),'utf8');
+  await db.exec(visitReviewMigration);
+  const bookingRevision = '2002-06-12T01:00:00Z';
+  const visitAt = '2002-06-14T02:00:00Z';
+  await inquiry('checkin-visit','facebook_messenger',bookingRevision,a,locationA,{
+    patientVisitCheckIn:{version:Date.parse(bookingRevision),status:'visited'}
+  });
+  await inquiry('unknown-amount','website_chat',bookingRevision);
+  await inquiry('unlinked-staff','staff_booking',bookingRevision);
+  await db.query(`insert into clinic_followup_actions(event_key,account_id,location_id,action,appointment_at,created_at)
+    select key,$1,$2,'booked',$3,$4 from unnest(array['checkin-visit','unknown-amount','unlinked-staff']) key`,
+    [a,locationA,visitAt,bookingRevision]);
+  await visit('unknown-amount','unknown-amount',visitAt,visitAt,null);
+  await visit('unlinked-staff',null,visitAt,visitAt,null);
+  await db.query("select set_config('test.user_id',$1,false)",[staff]);
+  await db.exec('set role authenticated');
+  const queue = (location, view = 'open', dated = true) => rpc(
+    'select clinic_visit_review_queue($1,$2,$3,$4) value',
+    [location,dated?'2002-06-14':null,dated?'2002-06-14':null,view]);
+  const decide = (key,decision,revision = null,location = locationA,booking = bookingRevision) =>
+    db.query('select resolve_clinic_visit_review($1,$2,$3,$4,$5)',[location,key,booking,revision,decision]);
+  assert.equal(await queue(locationB),null);
+  assert.deepEqual((await queue(locationA)).rows.map(x=>[x.event.event_key,x.status]),
+    [['checkin-visit','patient_attended'],['unknown-amount','payment_unknown']]);
+  assert.ok((await queue(locationA,'open',false)).rows.some(x=>x.event.event_key==='unlinked-staff'));
+  assert.deepEqual(await queue(locationA,'summary'),{open_count:2,rows:[]});
+  await assert.rejects(decide('checkin-visit','missed',null,locationB),/Location unavailable/);
+  await assert.rejects(decide('checkin-visit','missed',null,locationA,visitAt),/booking changed/);
+  await decide('checkin-visit','missed');
+  assert.equal((await queue(locationA,'summary')).open_count,1);
+  assert.equal((await queue(locationA,'resolved')).rows[0].status,'missed');
+  await decide('checkin-visit','reopen');
+  await decide('unknown-amount','unpaid',1);
+  assert.deepEqual((await queue(locationA)).rows.map(x=>x.status),['patient_attended','unpaid']);
+  await decide('unknown-amount','free',1);
+  assert.equal((await queue(locationA,'resolved')).rows[0].status,'free');
+  await record(locationA,'unknown-amount',visitAt,null,150000,2);
+  assert.deepEqual((await queue(locationA,'resolved')).rows,[]);
+  assert.equal((await queue(locationA,'summary')).open_count,1);
+  await db.exec('reset role');
+  assert.equal((await db.query("select count(*)::integer as count from clinic_visit_completions where event_key='checkin-visit'")).rows[0].count,0);
   await db.exec('set role anon');
   await assert.rejects(currency(locationA),/permission denied/);
   await assert.rejects(review(locationA),/permission denied/);
+  await assert.rejects(queue(locationA),/permission denied/);
   console.log('Revenue Rescue database tests passed');
 } catch (error) {
   console.error(error.message);

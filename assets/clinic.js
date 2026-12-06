@@ -3919,7 +3919,9 @@
         workspaceViews.ownerSupport.replaceChildren();
       }
       void refreshSupportAlerts(locationId, generation);
-      ClinicRescue.pending({client:state.client,locationId,timezone,candidates:()=>dailyEvents,refresh:()=>refreshActivity()});
+      const openVisitReview = ClinicRescue.reviewQueue({
+        client:state.client,locationId,timezone,currency,candidates:()=>dailyEvents,refresh:()=>refreshActivity()
+      });
       ClinicRescue.attributionReviews({client:state.client,locationId,timezone});
       const clinicName = state.locations.find(l=>l.id===locationId)?.name || '';
       const openReportHere = openRequestedReport && canManageClinic &&
@@ -3927,7 +3929,11 @@
       openRequestedReport = false;
       byId('clinic-revenue-location').textContent = canManageClinic ? clinicName : '';
       ClinicRescue.reports({client:state.client,locationId,clinicName,manager:canManageClinic,owner:isClinicOwner,operationsAvailable,email:state.session?.user.email,
-        timezone,reportId:openReportHere && query.get('location')===locationId ? query.get('report') : null});
+        timezone,reportId:openReportHere && query.get('location')===locationId ? query.get('report') : null,
+        openReview:(from,through)=>{
+          switchWorkspaceView('daily',true);
+          openVisitReview(from,through);
+        }});
       publishedWebsite = false;
       state.connections = connections;
       if (canManageClinic) {
