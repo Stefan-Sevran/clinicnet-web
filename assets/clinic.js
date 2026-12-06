@@ -1768,14 +1768,16 @@
     instructions.open = existing?.dataset.location === location && existing.dataset.pending === String(pending)
       ? existing.open : pending;
     const title = document.createElement('summary');
-    title.textContent = pending ? 'Add Eden to your website' : 'Already published? Add Eden to your website';
+    title.textContent = pending ? 'Add a link to your AI receptionist' : 'Already published? Link your AI receptionist';
     instructions.append(title);
     if (pending) {
+      const note = document.createElement('p');
+      note.textContent = 'The link opens your Eden page with the receptionist image, chat and booking.';
       const steps = document.createElement('ol');
       for (const text of [
-        'Copy your published page link from the AI receptionist editor.',
-        'Use it for your website’s Book online or Chat button.',
-        'Open the link from your website and send a sample inquiry.'
+        'Copy your receptionist link from the editor.',
+        'Add it to your website’s Book online or Chat button.',
+        'Try the button and send a test question.'
       ]) {
         const step = document.createElement('li');
         step.textContent = text;
@@ -1783,7 +1785,7 @@
       }
       const check = channelButton('Check inbox connection',checkWebsiteInbox,true);
       check.id = 'clinic-website-check-inbox';
-      instructions.append(steps,check);
+      instructions.append(note,steps,check);
     } else {
       const note = document.createElement('p');
       note.textContent = 'Have your published receptionist link ready.';

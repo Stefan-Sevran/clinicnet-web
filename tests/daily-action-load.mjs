@@ -124,7 +124,8 @@ for (const requestedLocation of [null, locationId, 'other']) {
         for (let i=0;i<100 && !website.textContent.includes(text);i++) await pause(10);
         assert.ok(website.textContent.includes(text),text);
       };
-      assert.match(website.textContent,/Copy your published page link/);
+      assert.match(website.textContent,/Add a link to your AI receptionist/);
+      assert.match(website.textContent,/receptionist image, chat and booking/);
       checkWebsite().click();
       await untilText('No website request has arrived yet');
       websiteStatus = 'connected';
