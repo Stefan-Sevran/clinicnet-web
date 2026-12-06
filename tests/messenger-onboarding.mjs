@@ -19,14 +19,42 @@ test('Messenger onboarding resumes at the first step the clinic has yet to compl
   assert.equal(stage({ facts, webhookVerified: true, testPassed: true, selfServiceStatus: 'connected' }), 0);
 });
 
-test('the test result has a setup-tests destination and distinct launch control', () => {
-  for (const id of ['clinic-messenger-facts-save', 'clinic-messenger-launch-step', 'clinic-messenger-view-booking-test', 'clinic-messenger-activate']) {
+test('Messenger tests stay in setup and the launch control stays separate', () => {
+  for (const id of ['clinic-messenger-facts-save', 'clinic-messenger-launch-step', 'clinic-messenger-test-result', 'clinic-messenger-activate']) {
     assert.equal(html.split('id="' + id + '"').length, 2);
   }
   assert.match(html, /data-filter="tests"/);
-  assert.match(source, /byId\('clinic-messenger-open-daily'\).addEventListener\('click', \(\) => openInboxFilter\('tests'\)\)/);
-  assert.match(html, /id="clinic-messenger-open-daily"[^>]*>View setup tests</);
+  assert.match(html, /id="clinic-messenger-test-result"[^>]*hidden>[\s\S]*?<summary>Latest test result<\/summary>/);
+  assert.doesNotMatch(html, /id="clinic-messenger-(open-daily|view-booking-test|profile-facts)"/);
+  assert.match(html, /id="clinic-messenger-edit-facts"[^>]*>Review Messenger setup details</);
   assert.match(source, /await refreshActivity\(true, \{ allowOutsideDaily: true \}\);\s+renderChannels/);
+});
+
+test('latest completed test opens inline and collapses when the result changes', () => {
+  const note = {};
+  const panel = { dataset: {}, querySelector: () => note };
+  let parent = null;
+  function step() {
+    const item = { contains: node => parent === item && node === panel,
+      append: () => { parent = item; } };
+    return item;
+  }
+  const testStep = step(), activationStep = step();
+  const render = vm.runInNewContext(extract('renderMessengerTestResult', 'renderMessengerGuide') +
+    '\nrenderMessengerTestResult', { byId: () => panel, clinicTimeZone: () => 'Asia/Manila' });
+  const sample = { event_key:'sample-1', occurred_at:'2026-12-06T10:00:00Z' };
+  render(sample, activationStep, 'clinic');
+  assert.equal(parent,activationStep);
+  assert.equal(panel.hidden,false);
+  assert.equal(panel.open,false);
+  assert.match(note.textContent,/Sample request received.*6:00 PM/);
+  panel.open = true;
+  render(sample, testStep, 'clinic');
+  assert.equal(parent,testStep);
+  assert.equal(panel.open,true);
+  render(null, testStep, 'clinic');
+  assert.equal(panel.hidden,true);
+  assert.equal(panel.open,false);
 });
 
 test('the Facebook return focuses the next actionable control', () => {

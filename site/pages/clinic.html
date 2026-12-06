@@ -83,7 +83,7 @@
       </section>
       <section id="clinic-messenger-guide" class="clinic-panel clinic-messenger-guide" aria-labelledby="clinic-messenger-title" hidden>
         <h2 id="clinic-messenger-title" tabindex="-1">Set up Messenger</h2>
-        <p id="clinic-messenger-page"></p>
+        <div class="clinic-messenger-meta"><p id="clinic-messenger-page"></p><p id="clinic-messenger-connected-status" hidden>Page connected</p></div>
         <div id="clinic-messenger-import" class="clinic-event" hidden>
           <p id="clinic-messenger-import-help"></p>
           <div class="clinic-messenger-actions">
@@ -95,24 +95,41 @@
           <li>
             <h3>Confirm clinic facts</h3>
             <p id="clinic-messenger-facts-help">Use the information you already give to patients. Eden uses these details when it replies on Messenger.</p>
-            <button id="clinic-messenger-profile-facts" type="button" class="clinic-secondary" hidden>Edit Messenger facts in Clinic Profile</button>
-            <button id="clinic-messenger-edit-facts" type="button" aria-controls="clinic-messenger-facts" aria-expanded="false" class="clinic-secondary" hidden>Review Messenger setup details</button>
+            <div class="clinic-messenger-actions">
+              <button id="clinic-messenger-edit-facts" type="button" aria-controls="clinic-messenger-facts" aria-expanded="false" class="clinic-secondary" hidden>Review Messenger setup details</button>
+            </div>
             <form id="clinic-messenger-facts" class="clinic-form clinic-messenger-facts" hidden>
-              <label>Services <textarea name="services" maxlength="900" required placeholder="e.g. Checkups, cleanings, and braces consultations"></textarea></label>
+              <label>Services and prices <textarea name="services" maxlength="900" required placeholder="e.g. Dental cleaning from ₱1,500. Staff confirm all other prices."></textarea></label>
+              <label>Price currency
+                <select name="currency">
+                  <option value="">Not specified</option><option value="PHP">Philippine peso (PHP)</option>
+                  <option value="THB">Thai baht (THB)</option><option value="USD">US dollar (USD)</option>
+                  <option value="SGD">Singapore dollar (SGD)</option><option value="MYR">Malaysian ringgit (MYR)</option>
+                  <option value="EUR">Euro (EUR)</option><option value="GBP">British pound (GBP)</option>
+                  <option value="AUD">Australian dollar (AUD)</option><option value="CAD">Canadian dollar (CAD)</option>
+                  <option value="IDR">Indonesian rupiah (IDR)</option><option value="VND">Vietnamese dong (VND)</option>
+                </select>
+              </label>
               <label>Opening hours <textarea name="hours" maxlength="900" required placeholder="e.g. Monday to Saturday, 9 AM to 5 PM"></textarea></label>
               <label>Address or directions <textarea name="address" maxlength="900" required placeholder="Street address or directions patients need"></textarea></label>
               <label>Booking notes for patients <textarea name="bookingRules" maxlength="900" required aria-describedby="clinic-messenger-booking-notes-help" placeholder="e.g. Call us for same-day appointments or to reschedule."></textarea><small id="clinic-messenger-booking-notes-help">Add practical details like deposits, preparation, or rescheduling. Staff confirm all appointment times.</small></label>
               <label>Preferred language <input name="language" maxlength="120" placeholder="e.g. English and Tagalog"></label>
               <label>Appointment handling <select name="bookingMode" aria-describedby="clinic-messenger-booking-mode-help"><option value="request">Collect booking requests in Messenger</option><option value="information">Direct patients to the clinic team</option></select><small id="clinic-messenger-booking-mode-help">Collect requests saves the service and preferred time for staff. Direct patients tells them how to contact the clinic to book.</small></label>
+              <details id="clinic-messenger-extra-details">
+                <summary>Additional details <span>(optional)</span></summary>
+                <label>What else should Eden know? <textarea name="additionalDetails" maxlength="3000" rows="4" placeholder="Price ranges and what’s included, treatment steps, approved upgrades, insurance policies"></textarea></label>
+              </details>
               <div class="clinic-messenger-actions">
-                <button type="submit">Confirm clinic facts</button>
+                <button id="clinic-messenger-facts-save" type="submit">Confirm clinic facts</button>
                 <button id="clinic-messenger-cancel-facts" type="button" class="clinic-secondary" hidden>Cancel</button>
               </div>
             </form>
+            <button id="clinic-messenger-activate" type="button" hidden>Turn on patient replies</button>
           </li>
           <li>
             <h3>Connect your Facebook Page</h3>
             <p id="clinic-messenger-connect-help"></p>
+            <form id="clinic-messenger-page-choice" class="clinic-form" hidden></form>
             <details id="clinic-messenger-connect-options" class="clinic-messenger-recovery" hidden>
               <summary id="clinic-messenger-connect-summary">What to click in Facebook</summary>
               <ul class="clinic-messenger-directions">
@@ -128,10 +145,13 @@
             <p id="clinic-messenger-test-help" role="status" tabindex="-1"></p>
             <div id="clinic-messenger-test-actions" class="clinic-messenger-actions">
               <button id="clinic-messenger-start-test" type="button" hidden>Prepare a test message</button>
-              <a id="clinic-messenger-test-page" class="clinic-messenger-primary-link" target="_blank" rel="noopener noreferrer" hidden>Copy message and open private Facebook chat</a>
+              <a id="clinic-messenger-test-page" class="clinic-messenger-primary-link" target="_blank" rel="noopener noreferrer" hidden>Copy test message and open Messenger</a>
               <button id="clinic-messenger-check-test" type="button" hidden>Check for reply</button>
-              <button id="clinic-messenger-open-daily" type="button" hidden>Open Daily Action</button>
             </div>
+            <details id="clinic-messenger-test-result" class="clinic-messenger-recovery" hidden>
+              <summary>Latest test result</summary>
+              <p></p>
+            </details>
             <p id="clinic-messenger-test-page-fallback" hidden>Open the clinic’s <a id="clinic-messenger-find-page" target="_blank" rel="noopener noreferrer">Facebook Page</a> and select <strong>Message</strong> to open the private chat.</p>
             <details id="clinic-messenger-test-instructions" class="clinic-messenger-test-instructions clinic-messenger-recovery" hidden>
               <summary>Copy the test message manually</summary>
@@ -149,6 +169,11 @@
               </div>
               <button id="clinic-messenger-restart-test" class="clinic-secondary" type="button">Start a new test</button>
             </details>
+          </li>
+          <li id="clinic-messenger-launch-step" hidden>
+            <h3>Your test booking request arrived</h3>
+            <p>Messenger is connected. Eden will start replying to patients when you turn replies on.</p>
+            <div class="clinic-messenger-actions"></div>
           </li>
         </ol>
         <p id="clinic-messenger-guide-status" class="clinic-status" role="status" hidden></p>
@@ -224,7 +249,7 @@
         <section class="clinic-panel clinic-daily-review" aria-labelledby="clinic-daily-review-title">
           <h2 id="clinic-daily-review-title">Visit review</h2>
           <details id="clinic-pending-visits"><summary>Visits to review</summary><div></div></details>
-          <details id="clinic-attribution-reviews"><summary>Visit attribution to review</summary><div></div></details>
+          <details id="clinic-attribution-reviews"><summary>Check visit and inquiry dates</summary><div></div></details>
         </section>
         </div>
       </div>

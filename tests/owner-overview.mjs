@@ -342,9 +342,13 @@ for (const role of roles) {
     assert.equal(doc.querySelector('#clinic-channel-facebook_messenger').open,true);
     assert.deepEqual([...doc.querySelectorAll('#clinic-messenger-steps .clinic-connect-stage')].map(x=>x.textContent),
       ['Saved','Ready to authorize','After authorization']);
-    doc.querySelector('#clinic-messenger-profile-facts').click();
-    assert.equal(doc.querySelector('#clinic-profile-view').hidden,false);
-    assert.equal(doc.activeElement,approvedForm.elements.services);
+    doc.querySelector('#clinic-messenger-edit-facts').click();
+    const messengerFacts = doc.querySelector('#clinic-messenger-facts');
+    assert.equal(doc.querySelector('#clinic-setup-view').hidden,false);
+    assert.equal(messengerFacts.hidden,false);
+    assert.equal(doc.activeElement,messengerFacts.elements.services);
+    doc.querySelector('#clinic-messenger-cancel-facts').click();
+    assert.equal(messengerFacts.hidden,true);
     channels.querySelector('[data-channel="facebook_messenger"]').click();
     messengerStatus = 'verifying';
     doc.querySelector('#clinic-refresh').click();

@@ -31,9 +31,9 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <script defer src="/assets/eden-support-knowledge.js?v=public-guide-1"></script>
 <script defer src="/assets/ask-eden.js?v=public-guide-1"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script defer src="/assets/clinic-rescue.js?v=revenue-disclosure-1"></script>
+<script defer src="/assets/clinic-rescue.js?v=visit-review-clarity-1"></script>
 <script defer src="/assets/clinic-operations.js?v=3"></script>
-<script defer src="/assets/clinic.js?v=clinic-currencies-1"></script>
+<script defer src="/assets/clinic.js?v=messenger-setup-clarity-1"></script>
 </head><body data-page="clinic" data-header="visible" data-footer="visible">
 <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="ecn-site-header">
@@ -180,7 +180,6 @@ fetchpriority="high"
             <h3>Confirm clinic facts</h3>
             <p id="clinic-messenger-facts-help">Use the information you already give to patients. Eden uses these details when it replies on Messenger.</p>
             <div class="clinic-messenger-actions">
-              <button id="clinic-messenger-profile-facts" type="button" class="clinic-secondary" hidden>Edit Messenger facts in Clinic Profile</button>
               <button id="clinic-messenger-edit-facts" type="button" aria-controls="clinic-messenger-facts" aria-expanded="false" class="clinic-secondary" hidden>Review Messenger setup details</button>
             </div>
             <form id="clinic-messenger-facts" class="clinic-form clinic-messenger-facts" hidden>
@@ -232,8 +231,11 @@ fetchpriority="high"
               <button id="clinic-messenger-start-test" type="button" hidden>Prepare a test message</button>
               <a id="clinic-messenger-test-page" class="clinic-messenger-primary-link" target="_blank" rel="noopener noreferrer" hidden>Copy test message and open Messenger</a>
               <button id="clinic-messenger-check-test" type="button" hidden>Check for reply</button>
-              <button id="clinic-messenger-open-daily" type="button" hidden>View setup tests</button>
             </div>
+            <details id="clinic-messenger-test-result" class="clinic-messenger-recovery" hidden>
+              <summary>Latest test result</summary>
+              <p></p>
+            </details>
             <p id="clinic-messenger-test-page-fallback" hidden>Open the clinic’s <a id="clinic-messenger-find-page" target="_blank" rel="noopener noreferrer">Facebook Page</a> and select <strong>Message</strong> to open the private chat.</p>
             <details id="clinic-messenger-test-instructions" class="clinic-messenger-test-instructions clinic-messenger-recovery" hidden>
               <summary>Copy the test message manually</summary>
@@ -255,9 +257,7 @@ fetchpriority="high"
           <li id="clinic-messenger-launch-step" hidden>
             <h3>Your test booking request arrived</h3>
             <p>Messenger is connected. Eden will start replying to patients when you turn replies on.</p>
-            <div class="clinic-messenger-actions">
-              <button id="clinic-messenger-view-booking-test" class="clinic-secondary" type="button">View test booking request</button>
-            </div>
+            <div class="clinic-messenger-actions"></div>
           </li>
         </ol>
         <p id="clinic-messenger-guide-status" class="clinic-status" role="status" hidden></p>
@@ -333,7 +333,7 @@ fetchpriority="high"
         <section class="clinic-panel clinic-daily-review" aria-labelledby="clinic-daily-review-title">
           <h2 id="clinic-daily-review-title">Visit review</h2>
           <details id="clinic-pending-visits"><summary>Visits to review</summary><div></div></details>
-          <details id="clinic-attribution-reviews"><summary>Visit attribution to review</summary><div></div></details>
+          <details id="clinic-attribution-reviews"><summary>Check visit and inquiry dates</summary><div></div></details>
         </section>
         </div>
       </div>

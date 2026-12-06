@@ -107,7 +107,7 @@ const ClinicRescue = (() => {
         source.disabled = Boolean(visit?.eden_event_key);
         if (!source.disabled) form.append(el('small','Only inquiries received by the appointment time can be linked.'));
       } else if (Date.parse(event.occurred_at) > Date.parse(latest.appointment_at)) {
-        form.append(el('p','This visit is before the inquiry. You can record the payment, and the attribution needs review.'));
+        form.append(el('p','This visit predates the linked inquiry. You can still record the payment.'));
       }
       const save = el('button',visit ? 'Save visit' : 'Record completed visit');
       const cancel = button('Close',()=>{form.remove();opener.hidden=false;opener.focus();});
@@ -768,7 +768,7 @@ const ClinicRescue = (() => {
         host.replaceChildren();
         if (!data.length) host.append(el('p','No visits need a date review.'));
         else {
-          host.append(el('p','These visits took place before the linked inquiry. Payments are still recorded. These visits are excluded when Eden totals are calculated.'));
+          host.append(el('p','These visits predate the linked inquiries. Their payments stay recorded and are excluded from Revenue Rescued.'));
           const list = el('ul');
           for (const visit of data.slice(0,20)) {
             list.append(el('li',[visit.reference,channels[visit.channel] || visit.channel,

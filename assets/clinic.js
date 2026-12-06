@@ -502,6 +502,23 @@
     }
   }
 
+  function renderMessengerTestResult(test, resultStep, locationId) {
+    const testResult = byId('clinic-messenger-test-result');
+    if (!resultStep.contains(testResult)) resultStep.append(testResult);
+    testResult.hidden = !test;
+    if (testResult.dataset.event !== (test?.event_key || '')) {
+      testResult.open = false;
+      testResult.dataset.event = test?.event_key || '';
+    }
+    if (test) {
+      const receivedAt = Date.parse(test.occurred_at);
+      const date = Number.isFinite(receivedAt) ? new Date(receivedAt).toLocaleString(undefined, {
+        timeZone:clinicTimeZone(locationId), dateStyle:'medium', timeStyle:'short'
+      }) : '';
+      testResult.querySelector('p').textContent = 'Sample request received' + (date ? ' · ' + date : '.');
+    }
+  }
+
   function renderMessengerGuide({ resetFacts = false } = {}) {
     const setup = selectedMessengerGuide();
     guide.hidden = !setup;
@@ -591,11 +608,10 @@
       byId('clinic-messenger-import-help').textContent = 'Review the details from ' + draft.clinic +
         ' before saving them for Messenger.';
     }
-    show('clinic-messenger-profile-facts', factsReady && factsForm.hidden);
     show('clinic-messenger-edit-facts', factsReady && factsForm.hidden);
     byId('clinic-messenger-facts-help').textContent = importedLocation ?
       'Review this copy from Website Chat before saving it for Messenger. Future edits are saved separately in each channel.' :
-      factsReady ? 'These changes apply to Messenger only. Open the Website Chat editor to update your website receptionist.' :
+      factsReady ? 'These details apply to Messenger.' :
       'Add the details Eden should use when replying on Messenger.';
     byId('clinic-messenger-edit-facts').setAttribute('aria-expanded', String(!factsForm.hidden && !importedLocation));
     byId('clinic-messenger-use-import').setAttribute('aria-expanded', String(!factsForm.hidden && Boolean(importedLocation)));
@@ -662,11 +678,10 @@
     show(start.id, ready && (complete || (!test && !waiting)));
     start.textContent = (selfService && setup.testPassed) || complete ? 'Run another test'
       : selfService ? 'Start test booking' : 'Prepare a test message';
-    start.classList.toggle('clinic-secondary', complete);
     show('clinic-messenger-test-page', chatUrl && (!selfService || !opened));
     show('clinic-messenger-test-page-fallback', canSend && !chatUrl && setup.pageUrl);
     show('clinic-messenger-check-test', opened || (test && !complete));
-    show('clinic-messenger-open-daily', complete);
+    renderMessengerTestResult(complete ? test : null, activeStep === 4 ? byId('clinic-messenger-launch-step') : steps[2], setup.locationId);
     if (canSend) {
       byId('clinic-messenger-test-message').value = setupTest.message;
       if (chatUrl) byId('clinic-messenger-test-page').href = chatUrl;
@@ -738,15 +753,10 @@
     renderMessengerGuide();
   });
 
-  byId('clinic-messenger-profile-facts').addEventListener('click', () => {
-    switchWorkspaceView('profile',true);
-    focusProfileControl(byId('clinic-approved-facts').querySelector('textarea') || byId('clinic-profile-title'));
-  });
-
   byId('clinic-messenger-edit-facts').addEventListener('click', () => {
     factsForm.hidden = false;
     renderMessengerGuide();
-    factsForm.elements.language.focus();
+    factsForm.elements.services.focus();
   });
   byId('clinic-messenger-cancel-facts').addEventListener('click', () => {
     importedLocation = null;
@@ -984,8 +994,6 @@
     switchWorkspaceView('daily', true);
     byId('clinic-inbox-title').focus();
   }
-  byId('clinic-messenger-open-daily').addEventListener('click', () => openInboxFilter('tests'));
-  byId('clinic-messenger-view-booking-test').addEventListener('click', () => openInboxFilter('tests'));
   heroAction.addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();

@@ -304,7 +304,8 @@ try {
   reviews.open = true;
   for (let i=0;i<100 && !reviews.textContent.includes('Review fixture');i++) await pause(10);
   assert.match(reviews.textContent,/Review fixture.*Website chat/s);
-  assert.match(reviews.textContent,/Payments are still recorded/);
+  assert.match(reviews.textContent,/payments stay recorded and are excluded from Revenue Rescued/);
+  assert.equal(reviews.querySelector('summary').textContent,'Check visit and inquiry dates');
   api.reviewQueue({...ownerCtx,candidates:()=>[],refresh:async()=>{}});
   const queue = document.querySelector('#clinic-pending-visits');
   queue.open = true;
