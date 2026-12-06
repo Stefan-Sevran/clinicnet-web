@@ -32,13 +32,14 @@ for (const requestedLocation of [null, locationId, 'other']) {
       kind:'booking.requested',summary:'Messenger booking request',occurred_at:'2026-11-18T04:00:00Z',
       details:{service:'Cleaning',requestedTime:'December 7 at 4 PM',
         patientVisitCheckIn:{status:'visited',version:Date.parse('2026-12-06T04:00:00Z')}}};
+    let websiteStatus = requestedLocation === null ? 'requested' : 'connected';
     win.fetch = async raw => {
       const request = new URL(raw);
       const responses = {
         '/clinic/public-config':{supabaseUrl:'https://example.test',publishableKey:'fixture'},
         '/clinic/accounts':[{id:accountId,name:'Demo clinic'}],
         '/clinic/locations':[{id:locationId,name:'Cebu fixture',timezone:'Asia/Manila'}],
-        '/clinic/bookings':[], '/clinic/inbox':[second,first,moved], '/clinic/connections':[{channel:'website_chat',status:'connected'}]
+        '/clinic/bookings':[], '/clinic/inbox':[second,first,moved], '/clinic/connections':[{channel:'website_chat',status:websiteStatus}]
       };
       assert.ok(Object.hasOwn(responses,request.pathname),request.pathname);
       calls.push(request);
@@ -117,6 +118,19 @@ for (const requestedLocation of [null, locationId, 'other']) {
       await pause(0);
       assert.equal(manualCalls[1][0],'record_clinic_walkin');
       assert.equal(manualCalls[1][1].p_local_time,'2000-01-01T14:52');
+      const website = win.document.querySelector('#clinic-channel-website_chat');
+      const checkWebsite = () => website.querySelector('#clinic-website-check-inbox');
+      const untilText = async text => {
+        for (let i=0;i<100 && !website.textContent.includes(text);i++) await pause(10);
+        assert.ok(website.textContent.includes(text),text);
+      };
+      assert.match(website.textContent,/Copy your published page link/);
+      checkWebsite().click();
+      await untilText('No website request has arrived yet');
+      websiteStatus = 'connected';
+      checkWebsite().click();
+      await untilText('Website requests are reaching Daily Action');
+      assert.equal(checkWebsite(),null);
     }
     reports.open = true;
     for (let i=0;i<100 && !reports.textContent.includes('Set up reporting');i++) await pause(10);

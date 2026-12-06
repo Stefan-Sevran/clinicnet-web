@@ -1750,6 +1750,48 @@
     }[connection.status] || 'Check setup';
   }
 
+  function websiteSetup(row, detail, connection) {
+    const pending = ['requested','verifying'].includes(connection?.status) || (!connection && publishedWebsite);
+    const connected = connection?.status === 'connected';
+    detail.textContent = connected ? 'Website requests are reaching Daily Action.' :
+      pending ? 'Waiting for the first website request.' :
+      canManageClinic ? 'Set up or resume your website receptionist.' : 'A clinic owner or admin can set up the receptionist.';
+    if (canManageClinic) row.append(channelButton(publishedWebsite || connected ? 'Open AI receptionist editor' : 'Set up AI receptionist',openWebsiteSetup));
+    if (!canManageClinic || (!pending && connection)) return;
+
+    const instructions = document.createElement('details');
+    instructions.className = 'clinic-website-connection';
+    const location = byId('clinic-location').value;
+    const existing = channelSteps.find(step=>step.channel==='website_chat').body.querySelector('.clinic-website-connection');
+    instructions.dataset.location = location;
+    instructions.dataset.pending = String(pending);
+    instructions.open = existing?.dataset.location === location && existing.dataset.pending === String(pending)
+      ? existing.open : pending;
+    const title = document.createElement('summary');
+    title.textContent = pending ? 'Add Eden to your website' : 'Already published? Add Eden to your website';
+    instructions.append(title);
+    if (pending) {
+      const steps = document.createElement('ol');
+      for (const text of [
+        'Copy your published page link from the AI receptionist editor.',
+        'Use it for your website’s Book online or Chat button.',
+        'Open the link from your website and send a sample inquiry.'
+      ]) {
+        const step = document.createElement('li');
+        step.textContent = text;
+        steps.append(step);
+      }
+      const check = channelButton('Check inbox connection',checkWebsiteInbox,true);
+      check.id = 'clinic-website-check-inbox';
+      instructions.append(steps,check);
+    } else {
+      const note = document.createElement('p');
+      note.textContent = 'Have your published receptionist link ready.';
+      instructions.append(note,channelButton('Request website connection',button=>requestConnection('website_chat',button),true));
+    }
+    row.append(instructions);
+  }
+
   function phoneSetup(row, detail, connection) {
     const number = /^\+[1-9]\d{7,14}$/.test(connection?.forwarding_number||'')?connection.forwarding_number:null;
     if (number && ['verifying','connected'].includes(connection.status)) {
@@ -1807,7 +1849,9 @@
     if (status === 'facts') return ['Review clinic details','Confirm the information Eden uses when replying to patients.'];
     if (status === 'action_required') return ['Review setup','Review the connection and the steps to restore service.'];
     if (status === 'disconnected') return ['Review reconnection','Open the setup steps to get this service working again.'];
-    if (status === 'requested') return ['View request','Your setup request is still in progress.'];
+    if (status === 'requested') return channel==='website_chat'
+      ? ['Continue setup','Add the receptionist link to your website and verify inbox delivery.']
+      : ['View request','Your setup request is still in progress.'];
     if (status === 'verifying') {
       return channel==='website_chat' ? ['Check website setup','Send a test inquiry from the clinic website to verify inbox delivery.'] :
         ['Review test steps',channel==='facebook_messenger' ? 'Send a private Messenger test to verify Eden’s reply.' :
@@ -2205,25 +2249,7 @@
       const detail = document.createElement('p');
       row.append(detail);
       if (channel==='website_chat') {
-        detail.textContent = canManageClinic?'Start here to set up or resume your AI receptionist.':'A clinic owner or admin can open receptionist setup.';
-        if (canManageClinic) row.append(channelButton('Set up AI receptionist',openWebsiteSetup));
-        if (connection?.status==='requested' || (publishedWebsite && (!connection || connection.status==='verifying'))) {
-          const note = document.createElement('small');
-          note.className = 'clinic-connection-pending';
-          note.textContent = publishedWebsite
-            ? 'Your receptionist page is live. The first website request received in Daily Action verifies the inbox connection.'
-            : 'The website inbox connection has yet to be verified.';
-          detail.append(note);
-        } else if (!connection && canManageClinic) {
-          const extra = document.createElement('details');
-          extra.className = 'clinic-website-connection';
-          const title = document.createElement('summary');
-          title.textContent = 'Already published? Connect it to your website';
-          const description = document.createElement('p');
-          description.textContent = 'Use this option when your receptionist is already published and you want to add it to your existing website.';
-          extra.append(title,description,channelButton('Request website connection',button=>requestConnection(channel,button),true));
-          row.append(extra);
-        }
+        websiteSetup(row,detail,connection);
       } else if (channel==='ai_phone') {
         phoneSetup(row,detail,connection);
       } else if (messengerSetup) {
@@ -4191,9 +4217,39 @@
       await refreshActivity();
       if (isCurrentLocation()) channelFeedback(channel,channel==='ai_phone'
         ?'Phone setup started. Check here for your forwarding number.'
-        :'Request saved for this location.','success');
+        :channel==='website_chat' ? 'Request saved. Follow the website steps above.' : 'Request saved for this location.','success');
     } catch (error) {
       if (isCurrentLocation()) channelFeedback(channel,error.message,'error');
+    } finally { button.disabled = false; }
+  }
+
+  async function checkWebsiteInbox(button) {
+    const accountId = byId('clinic-account').value;
+    const locationId = byId('clinic-location').value;
+    const userId = state.session?.user?.id;
+    if (!userId || !accountId || !locationId) return;
+    const current = () => state.session?.user?.id === userId &&
+      accountId === byId('clinic-account').value && locationId === byId('clinic-location').value;
+    button.disabled = true;
+    channelFeedback('website_chat','Checking the website inbox…');
+    try {
+      await refreshActivity();
+      if (!current()) return;
+      const connected = state.connections.some(row=>row.channel==='website_chat' && row.status==='connected');
+      channelFeedback('website_chat',connected ? 'Website requests are reaching Daily Action.' :
+        'No website request has arrived yet. Send a sample inquiry from your website and check again.',
+        connected ? 'success' : 'info');
+      if (document.activeElement === document.body) {
+        const next = byId('clinic-website-check-inbox');
+        if (next) next.focus();
+        else {
+          const feedback = channelSteps.find(step=>step.channel==='website_chat').feedback;
+          feedback.tabIndex = -1;
+          feedback.focus();
+        }
+      }
+    } catch {
+      if (current()) channelFeedback('website_chat','Could not check the website inbox. Try again.','error');
     } finally { button.disabled = false; }
   }
 
