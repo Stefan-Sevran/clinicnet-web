@@ -1777,7 +1777,7 @@
       for (const text of [
         'Copy your receptionist link from the editor.',
         'Add it to your website’s Book online or Chat button.',
-        'Try the button and send a test question.'
+        'Try the button on your website. In the request form, choose Question for the clinic and send a test message.'
       ]) {
         const step = document.createElement('li');
         step.textContent = text;
@@ -4239,7 +4239,7 @@
       if (!current()) return;
       const connected = state.connections.some(row=>row.channel==='website_chat' && row.status==='connected');
       channelFeedback('website_chat',connected ? 'Website requests are reaching Daily Action.' :
-        'No website request has arrived yet. Send a sample inquiry from your website and check again.',
+        'No test message received yet. Open the receptionist from your website, choose Question for the clinic in the request form, and send a message. Then check again.',
         connected ? 'success' : 'info');
       if (document.activeElement === document.body) {
         const next = byId('clinic-website-check-inbox');

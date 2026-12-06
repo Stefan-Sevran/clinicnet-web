@@ -127,7 +127,8 @@ for (const requestedLocation of [null, locationId, 'other']) {
       assert.match(website.textContent,/Add a link to your AI receptionist/);
       assert.match(website.textContent,/receptionist image, chat and booking/);
       checkWebsite().click();
-      await untilText('No website request has arrived yet');
+      await untilText('No test message received yet.');
+      assert.match(website.textContent,/choose Question for the clinic in the request form/);
       websiteStatus = 'connected';
       checkWebsite().click();
       await untilText('Website requests are reaching Daily Action');
