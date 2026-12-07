@@ -8,7 +8,7 @@ const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
 const [html, rescue, workspace] = await Promise.all([
   read('clinic/index.html'), read('assets/clinic-rescue.js'), read('assets/clinic.js')
 ]);
-const locationId = '10000000-0000-4000-8000-000000000001';
+const locationId = '98db12cc-4f63-4118-83a4-105432924282';
 const accountId = '20000000-0000-4000-8000-000000000002';
 const reportId = '30000000-0000-4000-8000-000000000003';
 
@@ -22,6 +22,9 @@ for (const requestedLocation of [null, locationId, 'other']) {
   try {
     const win = dom.window;
     const calls = [];
+    win.edenClinicPreview = true;
+    let copiedUrl;
+    Object.defineProperty(win.navigator,'clipboard',{value:{writeText:async text=>{ copiedUrl = text; }}});
     const manualCalls = [];
     const first = {event_key:'urgent',account_id:accountId,location_id:locationId,channel:'website_chat',
       kind:'booking.requested',summary:'New consultation',occurred_at:'2026-11-19T04:00:00Z',
@@ -124,11 +127,18 @@ for (const requestedLocation of [null, locationId, 'other']) {
         for (let i=0;i<100 && !website.textContent.includes(text);i++) await pause(10);
         assert.ok(website.textContent.includes(text),text);
       };
-      assert.match(website.textContent,/Add a link to your AI receptionist/);
-      assert.match(website.textContent,/receptionist image, chat and booking/);
+      const guide = website.querySelector('.clinic-website-connection');
+      assert.equal(guide.open,false);
+      assert.equal(guide.querySelector('summary').textContent,'Connect your AI receptionist to your website');
+      const liveEditor = [...website.querySelectorAll('a')].find(link=>link.textContent==='Open editor in live Workspace');
+      assert.equal(new URL(liveEditor.href).origin,'https://clinicnet.live');
+      guide.open = true;
+      [...guide.querySelectorAll('button')].find(button=>button.textContent==='Copy link').click();
+      await pause(0);
+      assert.equal(copiedUrl,'https://clinicnet.live/clinic/harborlight/');
       checkWebsite().click();
-      await untilText('No test message received yet.');
-      assert.match(website.textContent,/choose Question for the clinic in the request form/);
+      await untilText('No test message in staging.');
+      assert.equal(website.querySelector('.clinic-website-connection').open,true);
       websiteStatus = 'connected';
       checkWebsite().click();
       await untilText('Website requests are reaching Daily Action');

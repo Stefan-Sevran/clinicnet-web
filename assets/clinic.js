@@ -160,6 +160,7 @@
   let hiddenAt = document.hidden ? Date.now() : null;
   let inboxSignature;
   let publishedWebsite = false;
+  let publishedWebsiteUrl = null;
   let clinicVisits = new Map();
   let visitRecordsAvailable = false;
 
@@ -1751,45 +1752,73 @@
   }
 
   function websiteSetup(row, detail, connection) {
+    const locationId = byId('clinic-location').value;
+    const harborlight = ['98db12cc-4f63-4118-83a4-105432924282', 'f53dcb0e-45ee-4547-baf1-e306797f055c'].includes(locationId);
+    const receptionistUrl = harborlight ? 'https://clinicnet.live/clinic/harborlight/' : publishedWebsiteUrl;
     const pending = ['requested','verifying'].includes(connection?.status) || (!connection && publishedWebsite);
     const connected = connection?.status === 'connected';
     detail.textContent = connected ? 'Website requests are reaching Daily Action.' :
       pending ? 'Waiting for the first website request.' :
       canManageClinic ? 'Set up or resume your website receptionist.' : 'A clinic owner or admin can set up the receptionist.';
-    if (canManageClinic) row.append(channelButton(publishedWebsite || connected ? 'Open AI receptionist editor' : 'Set up AI receptionist',openWebsiteSetup));
-    if (!canManageClinic || (!pending && connection)) return;
+    if (!canManageClinic) return;
+    if (window.edenClinicPreview) {
+      const editor = document.createElement('a');
+      editor.className = 'clinic-messenger-primary-link';
+      editor.href = 'https://clinicnet.live/clinic/?view=setup&setup=website_chat';
+      editor.target = '_blank';
+      editor.rel = 'noopener noreferrer';
+      editor.textContent = 'Open editor in live Workspace';
+      row.append(editor);
+    } else {
+      row.append(channelButton(publishedWebsite || connected ? 'Open AI receptionist editor' : 'Set up AI receptionist',openWebsiteSetup));
+    }
+    if (!pending && !connected && !receptionistUrl && connection) return;
 
     const instructions = document.createElement('details');
     instructions.className = 'clinic-website-connection';
-    const location = byId('clinic-location').value;
     const existing = channelSteps.find(step=>step.channel==='website_chat').body.querySelector('.clinic-website-connection');
-    instructions.dataset.location = location;
-    instructions.dataset.pending = String(pending);
-    instructions.open = existing?.dataset.location === location && existing.dataset.pending === String(pending)
-      ? existing.open : pending;
+    instructions.dataset.location = locationId;
+    instructions.open = existing?.dataset.location === locationId && existing.open;
     const title = document.createElement('summary');
-    title.textContent = pending ? 'Add a link to your AI receptionist' : 'Already published? Link your AI receptionist';
+    title.textContent = 'Connect your AI receptionist to your website';
     instructions.append(title);
+    const steps = document.createElement('ol');
+    const copyStep = document.createElement('li');
+    copyStep.textContent = receptionistUrl ? 'Copy your receptionist URL.' : 'Copy your published receptionist URL from the editor.';
+    if (receptionistUrl) {
+      const copyField = document.createElement('div');
+      copyField.className = 'clinic-messenger-copy-field';
+      const input = document.createElement('input');
+      input.type = 'url';
+      input.readOnly = true;
+      input.value = receptionistUrl;
+      input.setAttribute('aria-label','Receptionist URL');
+      const copy = channelButton('Copy link',async button=>{
+        try {
+          await navigator.clipboard.writeText(input.value);
+          button.textContent = 'Copied';
+        } catch {
+          input.focus();
+          input.select();
+          channelFeedback('website_chat','Copy the selected URL.');
+        }
+      },true);
+      copyField.append(input,copy);
+      copyStep.append(copyField);
+    }
+    steps.append(copyStep);
+    for (const text of ['Add it to your website’s Book online or Chat button.', 'Try the button on your website.']) {
+      const step = document.createElement('li');
+      step.textContent = text;
+      steps.append(step);
+    }
+    instructions.append(steps);
     if (pending) {
-      const note = document.createElement('p');
-      note.textContent = 'The link opens your Eden page with the receptionist image, chat and booking.';
-      const steps = document.createElement('ol');
-      for (const text of [
-        'Copy your receptionist link from the editor.',
-        'Add it to your website’s Book online or Chat button.',
-        'Try the button on your website. In the request form, choose Question for the clinic and send a test message.'
-      ]) {
-        const step = document.createElement('li');
-        step.textContent = text;
-        steps.append(step);
-      }
       const check = channelButton('Check inbox connection',checkWebsiteInbox,true);
       check.id = 'clinic-website-check-inbox';
-      instructions.append(note,steps,check);
-    } else {
-      const note = document.createElement('p');
-      note.textContent = 'Have your published receptionist link ready.';
-      instructions.append(note,channelButton('Request website connection',button=>requestConnection('website_chat',button),true));
+      instructions.append(check);
+    } else if (!connected) {
+      instructions.append(channelButton('Request website connection',button=>requestConnection('website_chat',button),true));
     }
     row.append(instructions);
   }
@@ -4030,6 +4059,7 @@
           openVisitReview(from,through);
         }});
       publishedWebsite = false;
+      publishedWebsiteUrl = null;
       state.connections = connections;
       if (canManageClinic) {
         overviewLocation = {accountId,locationId};
@@ -4054,8 +4084,7 @@
       }
       renderChannels();
       renderCommentPilot(inbox);
-      const website = connections.find(row => row.channel === 'website_chat');
-      if (!window.edenClinicPreview && (!website || ['requested', 'verifying'].includes(website.status))) {
+      if (!window.edenClinicPreview) {
         void checkWebsitePublication(accountId, locationId, generation);
       }
     }
@@ -4151,17 +4180,24 @@
         headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},
         body:JSON.stringify({accountId,locationId})
       });
-      if (!response.ok || (await response.json()).published !== true) return;
+      if (!response.ok) return;
+      const publication = await response.json();
+      if (publication.published !== true) return;
       if (generation !== state.generation || accountId !== byId('clinic-account').value ||
           locationId !== byId('clinic-location').value) return;
       publishedWebsite = true;
+      const address = new URL(typeof publication.publicUrl === 'string' ? publication.publicUrl : '/',setupOrigin);
+      if (['https://clinicnet.live',setupOrigin].includes(address.origin) && !address.username && !address.password &&
+          !address.hash && !address.search && /^\/clinic\/[a-z][a-z0-9-]{2,48}\/$/.test(address.pathname)) {
+        publishedWebsiteUrl = address.href;
+      }
       renderChannels(channelSteps.filter(step => step.channel === 'website_chat'));
     } catch { /* Keep the saved inbox status when publication cannot be verified. */ }
   }
 
   async function openWebsiteSetup(button, feedback = (message, kind) => channelFeedback('website_chat',message,kind)) {
     if (window.edenClinicPreview) {
-      feedback('Open Website Chat setup from your live Clinic Workspace.', 'info');
+      window.location.assign('https://clinicnet.live/clinic/?view=setup&setup=website_chat');
       return;
     }
     const userId = state.session?.user?.id;
@@ -4239,7 +4275,8 @@
       if (!current()) return;
       const connected = state.connections.some(row=>row.channel==='website_chat' && row.status==='connected');
       channelFeedback('website_chat',connected ? 'Website requests are reaching Daily Action.' :
-        'No test message received yet. Open the receptionist from your website, choose Question for the clinic in the request form, and send a message. Then check again.',
+        window.edenClinicPreview ? 'No test message in staging. Messages from your live receptionist arrive in the live Workspace.' :
+        'No test message yet. Send a message using “Question for the clinic”, then check again.',
         connected ? 'success' : 'info');
       if (document.activeElement === document.body) {
         const next = byId('clinic-website-check-inbox');
@@ -4816,6 +4853,7 @@
       show('clinic-dashboard', false);
       inboxSignature = undefined;
       publishedWebsite = false;
+      publishedWebsiteUrl = null;
       guide.hidden = true;
       hideChannelSetup();
       guideLocation = null;
