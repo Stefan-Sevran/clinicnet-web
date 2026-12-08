@@ -83,3 +83,51 @@ test('a retry never runs after the user changes workspace', async () => {
   assert.equal(reads, 1);
   assert.equal(f.errors.length, 0);
 });
+
+test('clinic facts keep edits after a stalled save and recognize a late commit on retry', async () => {
+  const original = {services:'Cleaning',hours:'10 am to 7 pm',address:'Cebu',bookingRules:'Message us'};
+  const updated = {...original,services:'Cleaning and whitening'};
+  const areas = Object.keys(original).map(name => ({name,value:''}));
+  const approval = {checked:true,disabled:false};
+  const button = {disabled:false};
+  const note = {};
+  const form = {
+    elements:{approved:approval},
+    querySelectorAll: selector => selector === 'textarea' ? areas : [],
+    querySelector: selector => selector === 'button' ? button : note,
+    reportValidity: () => true
+  };
+  let writes = 0;
+  const location = {value:'cebu'};
+  const state = {session:{user:{id:'owner'}},client:{rpc(_name, args) {
+    if (!args.p_facts) return Promise.resolve({data:writes ? updated : original});
+    assert.equal(args.p_expected, original);
+    assert.equal(args.p_facts.services, updated.services);
+    if (++writes === 1) return new Promise(() => {});
+    return Promise.resolve({error:{code:'40001'}});
+  }}};
+  const context = vm.createContext({
+    state, canManageClinic:true,
+    byId: id => id === 'clinic-location' ? location : {replaceChildren() {}},
+    empty() {},
+    document:{createElement: () => form},
+    selectedMessengerGuide() {},
+    setTimeout: callback => setTimeout(callback, 15),
+    clearTimeout
+  });
+  const editor = source.slice(source.indexOf('  async function loadApprovedClinicFacts()'),
+    source.indexOf('  function focusProfileControl'));
+  vm.runInContext('let clinicFactsRequest;\n' + recovery + editor, context);
+  await context.loadApprovedClinicFacts();
+  areas.find(area => area.name === 'services').value = updated.services;
+  const event = {preventDefault() {}};
+  await form.onsubmit(event);
+  assert.match(note.textContent, /Your edits are still here/);
+  assert.equal(approval.checked, true);
+  assert.equal(approval.disabled, false);
+  assert.equal(button.disabled, false);
+  await form.onsubmit(event);
+  assert.equal(note.textContent, 'Approved facts saved for this location.');
+  assert.equal(approval.checked, false);
+  assert.equal(button.disabled, false);
+});

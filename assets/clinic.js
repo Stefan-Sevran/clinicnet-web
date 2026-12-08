@@ -1562,10 +1562,18 @@
         approval.disabled = true;
         note.textContent = 'Saving approved clinic facts…';
         try {
-          const {data,error} = await state.client.rpc('workspace_clinic_facts',{
+          let {data,error} = await timedRead(state.client.rpc('workspace_clinic_facts',{
             p_location:locationId,p_facts:facts,p_expected:approved
-          });
+          }));
           if (!current()) return;
+          if (error?.code==='40001') {
+            const saved = await timedRead(state.client.rpc('workspace_clinic_facts',{p_location:locationId}));
+            if (!current()) return;
+            if (!saved.error && Object.entries(facts).every(([field,value])=>saved.data?.[field]===value)) {
+              data = saved.data;
+              error = null;
+            }
+          }
           if (error) {
             if (error.code==='40001') {
               note.textContent = 'Someone changed these facts. Copy any edits you want to keep, then reload.';
@@ -1591,7 +1599,11 @@
           }
           approval.checked = false;
           note.textContent = 'Approved facts saved for this location.';
-        } catch { if (current()) note.textContent = 'Could not save clinic facts. Try again.'; }
+        } catch (error) {
+          if (current()) note.textContent = isTemporaryWorkspaceError(error)
+            ? 'Couldn’t confirm the save. Your edits are still here. Try again.'
+            : 'Could not save clinic facts. Try again.';
+        }
         finally { button.disabled = false; approval.disabled = false; }
       };
       host.replaceChildren(form);
