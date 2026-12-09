@@ -1606,12 +1606,139 @@
         }
         finally { button.disabled = false; approval.disabled = false; }
       };
-      host.replaceChildren(form);
+      const bookingSettings = document.createElement('section');
+      host.replaceChildren(form, bookingSettings);
+      void loadMessengerAutoBookingSettings(bookingSettings, locationId, current);
     } catch {
       if (!current()) return;
       clinicFactsRequest = undefined;
       empty(host,'Approved clinic facts are unavailable right now.');
     }
+  }
+
+
+  async function loadMessengerAutoBookingSettings(host, locationId, current) {
+    const rpc = settings => timedRead(state.client.rpc('workspace_messenger_auto_booking', {
+      p_location: locationId, ...settings
+    }));
+    let initial;
+    try {
+      const { data, error } = await rpc({});
+      if (error || !data?.enrolled || !current()) return;
+      initial = data;
+    } catch {
+      return;
+    }
+
+    const week = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    host.className = 'clinic-profile-row';
+    host.innerHTML = `<h2>Messenger booking settings</h2>
+      <p>Let Eden confirm available appointments for selected services after the patient approves their time choices.</p>
+      <ul></ul>
+      <form class="clinic-form">
+        <label>Service <input name="service" maxlength="100" required></label>
+        <fieldset class="clinic-booking-days"><legend>Booking days</legend>
+          ${week.map((day, index) => `<label><input type="checkbox" name="weekdays" value="${index}">${day}</label>`).join('')}
+        </fieldset>
+        <div class="clinic-booking-fields">
+          <label>Opens <input name="opens" type="time" required></label>
+          <label>Closes <input name="closes" type="time" required></label>
+          <label>Duration in minutes <input name="duration" type="number" min="5" max="180" required></label>
+          <label>Minimum notice in minutes <input name="notice" type="number" min="0" max="1440" required></label>
+        </div>
+        <button type="submit">Enable automatic booking</button>
+        <button type="button" class="clinic-secondary" data-clear>New service</button>
+      </form>
+      <p role="status"></p>`;
+
+    const form = host.querySelector('form');
+    const fields = Object.fromEntries(['service', 'opens', 'closes', 'duration', 'notice'].map(name => [
+      name, form.elements.namedItem(name)
+    ]));
+    const dayBoxes = [...form.querySelectorAll('[name="weekdays"]')];
+    const save = form.querySelector('[type="submit"]');
+    const note = host.querySelector('[role="status"]');
+    const list = host.querySelector('ul');
+    let writing = false;
+    let settings = initial;
+    let editing = null;
+
+    const select = (rule = null) => {
+      editing = rule;
+      fields.service.value = rule?.service || '';
+      fields.service.readOnly = Boolean(rule);
+      fields.opens.value = rule?.opens_at?.slice(0, 5) || '';
+      fields.closes.value = rule?.closes_at?.slice(0, 5) || '';
+      fields.duration.value = rule?.duration_minutes ?? 30;
+      fields.notice.value = rule?.minimum_notice_minutes ?? 30;
+      dayBoxes.forEach(box => { box.checked = Boolean(rule?.weekday_hours.includes(Number(box.value))); });
+      save.textContent = rule ? 'Save booking hours' : 'Enable automatic booking';
+    };
+
+    const render = () => {
+      form.hidden = !settings.edenCalendar;
+      list.replaceChildren(...settings.rules.map(rule => {
+        const item = document.createElement('li');
+        const label = document.createElement('span');
+        label.textContent = `${rule.service} · ${rule.duration_minutes} min · ${rule.weekday_hours.map(day => week[day]).join(', ')} ${rule.opens_at.slice(0, 5)}–${rule.closes_at.slice(0, 5)} `;
+        const editRule = document.createElement('button');
+        editRule.type = 'button';
+        editRule.className = 'clinic-secondary';
+        editRule.textContent = 'Edit ' + rule.service;
+        editRule.disabled = writing || !settings.edenCalendar;
+        editRule.onclick = () => { select(rule); fields.opens.focus(); };
+        const disable = document.createElement('button');
+        disable.type = 'button';
+        disable.className = 'clinic-secondary';
+        disable.textContent = 'Turn off for ' + rule.service;
+        disable.disabled = writing;
+        disable.onclick = () => void update({ p_service: rule.service, p_enabled: false });
+        item.append(label, editRule, disable);
+        return item;
+      }));
+      for (const input of form.querySelectorAll('input, button')) input.disabled = writing;
+    };
+
+    const update = async changes => {
+      if (writing || !current()) return;
+      writing = true;
+      render();
+      note.textContent = 'Saving booking settings…';
+      try {
+        const { data, error } = await rpc(changes);
+        if (!current()) return;
+        if (error || !data?.enrolled) throw error || Error('Booking beta is unavailable');
+        settings = data;
+        select();
+        note.textContent = changes.p_enabled
+          ? 'Automatic booking settings saved.'
+          : 'Automatic booking turned off for this service.';
+      } catch {
+        if (current()) note.textContent = 'Couldn’t confirm the change. Reopen Clinic Profile to check the saved settings, or try again.';
+      } finally {
+        writing = false;
+        if (current()) render();
+      }
+    };
+    form.querySelector('[data-clear]').onclick = () => { select(); fields.service.focus(); };
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!form.reportValidity() || !settings.edenCalendar) return;
+      const days = dayBoxes.filter(box => box.checked).map(box => Number(box.value));
+      const service = editing?.service || fields.service.value.trim();
+      const minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+      const duration = Number(fields.duration.value);
+      if (!service || !days.length || minutes(fields.closes.value) - minutes(fields.opens.value) < duration) {
+        note.textContent = 'Enter a service, choose at least one day, and set hours that fit the appointment duration.';
+        return;
+      }
+      void update({ p_service: service, p_enabled: true, p_weekdays: days,
+        p_opens: fields.opens.value, p_closes: fields.closes.value,
+        p_duration: duration, p_notice: Number(fields.notice.value) });
+    };
+    select();
+    render();
+    if (!settings.edenCalendar) note.textContent = 'Select Eden Calendar as the booking calendar to enable automatic booking.';
   }
 
   function focusProfileControl(control) {
