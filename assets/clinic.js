@@ -1634,6 +1634,7 @@
     host.className = 'clinic-profile-row';
     host.innerHTML = `<h2>Messenger booking settings</h2>
       <p>Let Eden confirm available appointments for selected services after the patient approves their time choices.</p>
+      <button type="button" class="clinic-secondary" data-choose-eden hidden>Use Eden Calendar</button>
       <ul></ul>
       <form class="clinic-form">
         <label>Service <input name="service" maxlength="100" required></label>
@@ -1659,6 +1660,7 @@
     const save = form.querySelector('[type="submit"]');
     const note = host.querySelector('[role="status"]');
     const list = host.querySelector('ul');
+    const chooseEden = host.querySelector('[data-choose-eden]');
     let writing = false;
     let settings = initial;
     let editing = null;
@@ -1677,6 +1679,8 @@
 
     const render = () => {
       form.hidden = !settings.edenCalendar;
+      chooseEden.hidden = settings.edenCalendar || !settings.canSelectEden;
+      chooseEden.disabled = writing;
       list.replaceChildren(...settings.rules.map(rule => {
         const item = document.createElement('li');
         const label = document.createElement('span');
@@ -1710,7 +1714,9 @@
         if (error || !data?.enrolled) throw error || Error('Booking beta is unavailable');
         settings = data;
         select();
-        note.textContent = changes.p_enabled
+        note.textContent = changes.p_select_eden
+          ? 'Eden Calendar is selected. Choose the services you want Eden to book.'
+          : changes.p_enabled
           ? 'Automatic booking settings saved.'
           : 'Automatic booking turned off for this service.';
       } catch {
@@ -1720,6 +1726,7 @@
         if (current()) render();
       }
     };
+    chooseEden.onclick = () => void update({ p_select_eden: true });
     form.querySelector('[data-clear]').onclick = () => { select(); fields.service.focus(); };
     form.onsubmit = event => {
       event.preventDefault();
@@ -1738,7 +1745,9 @@
     };
     select();
     render();
-    if (!settings.edenCalendar) note.textContent = 'Select Eden Calendar as the booking calendar to enable automatic booking.';
+    if (!settings.edenCalendar) note.textContent = settings.canSelectEden
+      ? 'Select Eden Calendar as the booking calendar to enable automatic booking.'
+      : 'This beta uses Eden Calendar. Your location currently has a connected Google Calendar.';
   }
 
   function focusProfileControl(control) {
