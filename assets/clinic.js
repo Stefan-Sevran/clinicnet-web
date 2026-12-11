@@ -1522,7 +1522,8 @@
       const text = line.trim();
       const listed = /^(?:•|[-*])\s+/.test(text);
       const entry = text.replace(/^(?:•|[-*])\s+/, '');
-      const priced = entry.match(/^(.+?)(?:\s*:\s*|\s+(?:starts at|from)\s+|\s+)(?=[₱฿$€£\d]|(?:PHP|THB|USD)\s*\d)/i);
+      const titledPrice = entry.match(/^([^:]+):.*(?:[₱฿$€£]\s*\d|\b(?:PHP|THB|USD)\s*\d)/i);
+      const priced = titledPrice || entry.match(/^(.+?)(?:\s*:\s*|\s+(?:starts at|from)\s+|\s+)(?=[₱฿$€£\d]|(?:PHP|THB|USD)\s*\d)/i);
       const [name, description] = entry.split(' — ', 2);
       const candidate = (listed || description ? name : priced?.[1] ?? '').trim();
       if (!candidate || candidate.length > 100 || /[<>]/.test(candidate)) continue;

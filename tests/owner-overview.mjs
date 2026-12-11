@@ -338,17 +338,22 @@ for (const role of roles) {
     booking.querySelector('[data-clear]').click();
     assert.deepEqual(options(),['']);
 
-    approvedForm.querySelector('[data-service-name]').value = 'Standard cleaning';
+    approvedForm.elements.services.value = [
+      'Dental cleaning: standard ₱1,500; extended ₱2,500 if the dentist recommends extra time',
+      'Consultation: ₱500; credited toward whitening',
+      'Teeth whitening: dentist-supervised take-home tray kit ₱5,000'
+    ].join('\n');
+    approvedForm.querySelector('[data-service-name]').value = 'Retainer fitting';
     approvedForm.querySelector('[data-service-details]').value = '₱800';
     approvedForm.querySelector('[data-add-service]').click();
     assert.deepEqual(options(),['']);
-    assert.match(approvedForm.elements.services.value,/Fixture services\n• Standard cleaning — ₱800/);
+    assert.match(approvedForm.elements.services.value,/• Retainer fitting — ₱800/);
     approvedForm.elements.approved.checked = true;
     approvedForm.dispatchEvent(new win.Event('submit',{cancelable:true}));
     await until(()=>doc.querySelector('#clinic-profile-facts-status').textContent==='Approved');
     assert.equal(factsWrites,1);
     assert.equal(approvedFacts.hours,'Fixture hours');
-    assert.deepEqual(options(),['','cleaning']);
+    assert.deepEqual(options(),['','cleaning','consultation','teeth whitening','retainer fitting']);
     bookingService.value = 'cleaning';
     booking.elements.opens.value = '10:00';
     booking.elements.closes.value = '16:00';
