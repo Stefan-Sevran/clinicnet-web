@@ -1631,24 +1631,27 @@
     }
 
     const week = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    host.className = 'clinic-profile-row';
-    host.innerHTML = `<h2>Messenger booking settings</h2>
-      <p>Let Eden confirm available appointments for selected services after the patient approves their time choices.</p>
+    host.className = 'clinic-booking-settings clinic-auto-booking';
+    host.setAttribute('aria-labelledby', 'clinic-auto-booking-title');
+    host.innerHTML = `<h2 id="clinic-auto-booking-title">Automatic booking for Messenger</h2>
+      <p>Choose which services Eden can book automatically. When a patient agrees to a time, Eden checks your calendar and confirms the appointment if it’s available.</p>
       <button type="button" class="clinic-secondary" data-choose-eden hidden>Use Eden Calendar</button>
-      <ul></ul>
+      <ul class="clinic-auto-booking-rules" aria-label="Services with automatic booking"></ul>
       <form class="clinic-form">
-        <label>Service <input name="service" maxlength="100" required></label>
-        <fieldset class="clinic-booking-days"><legend>Booking days</legend>
+        <label>Service <input name="service" maxlength="100" placeholder="e.g. Standard cleaning" required></label>
+        <fieldset class="clinic-booking-days"><legend>Days patients can book</legend>
           ${week.map((day, index) => `<label><input type="checkbox" name="weekdays" value="${index}">${day}</label>`).join('')}
         </fieldset>
         <div class="clinic-booking-fields">
-          <label>Opens <input name="opens" type="time" required></label>
-          <label>Closes <input name="closes" type="time" required></label>
-          <label>Duration in minutes <input name="duration" type="number" min="5" max="180" required></label>
-          <label>Minimum notice in minutes <input name="notice" type="number" min="0" max="1440" required></label>
+          <label>From <input name="opens" type="time" required></label>
+          <label>Until <input name="closes" type="time" required></label>
+          <label>Appointment length (min) <input name="duration" type="number" min="5" max="180" required></label>
+          <label>Advance notice (min) <input name="notice" type="number" min="0" max="1440" required></label>
         </div>
-        <button type="submit">Enable automatic booking</button>
-        <button type="button" class="clinic-secondary" data-clear>New service</button>
+        <div class="clinic-auto-booking-actions">
+          <button type="submit">Enable automatic booking</button>
+          <button type="button" class="clinic-secondary" data-clear hidden>Cancel editing</button>
+        </div>
       </form>
       <p role="status"></p>`;
 
@@ -1661,6 +1664,7 @@
     const note = host.querySelector('[role="status"]');
     const list = host.querySelector('ul');
     const chooseEden = host.querySelector('[data-choose-eden]');
+    const cancelEditing = form.querySelector('[data-clear]');
     let writing = false;
     let settings = initial;
     let editing = null;
@@ -1674,7 +1678,8 @@
       fields.duration.value = rule?.duration_minutes ?? 30;
       fields.notice.value = rule?.minimum_notice_minutes ?? 30;
       dayBoxes.forEach(box => { box.checked = Boolean(rule?.weekday_hours.includes(Number(box.value))); });
-      save.textContent = rule ? 'Save booking hours' : 'Enable automatic booking';
+      save.textContent = rule ? 'Save booking settings' : 'Enable automatic booking';
+      cancelEditing.hidden = !rule;
     };
 
     const render = () => {
@@ -1683,8 +1688,12 @@
       chooseEden.disabled = writing;
       list.replaceChildren(...settings.rules.map(rule => {
         const item = document.createElement('li');
-        const label = document.createElement('span');
-        label.textContent = `${rule.service} · ${rule.duration_minutes} min · ${rule.weekday_hours.map(day => week[day]).join(', ')} ${rule.opens_at.slice(0, 5)}–${rule.closes_at.slice(0, 5)} `;
+        const label = document.createElement('div');
+        const service = document.createElement('strong');
+        const schedule = document.createElement('small');
+        service.textContent = rule.service;
+        schedule.textContent = `${rule.weekday_hours.map(day => week[day]).join(', ')} · ${rule.opens_at.slice(0, 5)}–${rule.closes_at.slice(0, 5)} · ${rule.duration_minutes} min`;
+        label.append(service, schedule);
         const editRule = document.createElement('button');
         editRule.type = 'button';
         editRule.className = 'clinic-secondary';
@@ -1697,7 +1706,10 @@
         disable.textContent = 'Turn off for ' + rule.service;
         disable.disabled = writing;
         disable.onclick = () => void update({ p_service: rule.service, p_enabled: false });
-        item.append(label, editRule, disable);
+        const actions = document.createElement('div');
+        actions.className = 'clinic-auto-booking-actions';
+        actions.append(editRule, disable);
+        item.append(label, actions);
         return item;
       }));
       for (const input of form.querySelectorAll('input, button')) input.disabled = writing;
@@ -1727,7 +1739,7 @@
       }
     };
     chooseEden.onclick = () => void update({ p_select_eden: true });
-    form.querySelector('[data-clear]').onclick = () => { select(); fields.service.focus(); };
+    cancelEditing.onclick = () => { select(); fields.service.focus(); };
     form.onsubmit = event => {
       event.preventDefault();
       if (!form.reportValidity() || !settings.edenCalendar) return;
@@ -4424,7 +4436,7 @@
       const connected = state.connections.some(row=>row.channel==='website_chat' && row.status==='connected');
       channelFeedback('website_chat',connected ? 'Website requests are reaching Daily Action.' :
         window.edenClinicPreview ? 'No test message in staging. Messages from your live receptionist arrive in the live Workspace.' :
-        'No test message yet. Send a message using “Question for the clinic”, then check again.',
+        'No test message yet. Send a message using the form’s question option, then check again.',
         connected ? 'success' : 'info');
       if (document.activeElement === document.body) {
         const next = byId('clinic-website-check-inbox');
