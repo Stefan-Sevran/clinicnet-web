@@ -1362,11 +1362,11 @@
     const profile = document.createElement('section');
     profile.id = 'clinic-profile-view';
     profile.className = 'clinic-panel clinic-workspace-admin';
-    profile.innerHTML = '<h1 id="clinic-profile-title" tabindex="-1">Clinic profile</h1><p id="clinic-profile-location"></p><section class="clinic-profile-overview" aria-labelledby="clinic-profile-overview-title"><h2 id="clinic-profile-overview-title">Setup overview</h2><div id="clinic-profile-channels"></div><div id="clinic-profile-booking"></div></section><div id="clinic-approved-facts"></div>';
+    profile.innerHTML = '<h1 id="clinic-profile-title" tabindex="-1">Clinic profile</h1><p id="clinic-profile-location" class="clinic-workspace-context"></p><section class="clinic-profile-overview" aria-labelledby="clinic-profile-overview-title"><h2 id="clinic-profile-overview-title">Setup overview</h2><div id="clinic-profile-channels"></div><div id="clinic-profile-booking"></div></section><div id="clinic-approved-facts"></div>';
     const settings = document.createElement('section');
     settings.id = 'clinic-settings-view';
     settings.className = 'clinic-workspace-admin';
-    settings.innerHTML = '<h1 tabindex="-1">Settings</h1><section class="clinic-panel"><h2>Account</h2><p id="clinic-settings-identity"></p><p>Workspace sign-in uses a code sent to your email.</p><button type="button" id="clinic-settings-signout" class="clinic-secondary">Sign out</button></section><section class="clinic-panel" id="clinic-settings-alerts"><h2>Staff alerts</h2><p id="clinic-settings-alert-note">Staff alert email is unavailable for this clinic.</p></section>';
+    settings.innerHTML = '<h1 tabindex="-1">Settings</h1><p class="clinic-workspace-context"></p><section class="clinic-panel"><h2>Account</h2><p id="clinic-settings-identity"></p><p>Workspace sign-in uses a code sent to your email.</p><button type="button" id="clinic-settings-signout" class="clinic-secondary">Sign out</button></section><section class="clinic-panel" id="clinic-settings-alerts"><h2>Staff alerts</h2><p id="clinic-settings-alert-note">Staff alert email is unavailable for this clinic.</p></section>';
     const reporting = document.createElement('section');
     reporting.id = 'clinic-settings-revenue';
     reporting.className = 'clinic-panel';
@@ -1486,8 +1486,16 @@
     heroAction.textContent = needsWorkspace ? 'Create your workspace' : opensDaily ? 'Open Daily Action' : 'Channel setup';
   }
 
+  function renderWorkspaceIdentity(accountId, locationId) {
+    const account = state.accounts.find(row => row.id === accountId)?.name?.trim();
+    const location = state.locations.find(row => row.id === locationId)?.name?.trim();
+    const label = [account, location === account ? '' : location].filter(Boolean).join(' · ');
+    for (const subtitle of document.querySelectorAll('.clinic-workspace-context')) {
+      subtitle.textContent = label;
+    }
+  }
+
   function clearRevenueView() {
-    byId('clinic-revenue-location').textContent = '';
     ClinicRescue.reports({manager:false});
   }
 
@@ -1495,8 +1503,6 @@
     overviewLocation = undefined;
     workspaceViews.links.overview.href = '/clinic/?view=overview';
     workspaceViews.links.revenue.href = '/clinic/?view=revenue';
-    byId('clinic-overview-location').textContent = '';
-    byId('clinic-profile-location').textContent = '';
     byId('clinic-profile-channels').replaceChildren();
     byId('clinic-profile-booking').replaceChildren();
     const facts = byId('clinic-approved-facts');
@@ -1522,10 +1528,10 @@
       const text = line.trim();
       const listed = /^(?:•|[-*])\s+/.test(text);
       const entry = text.replace(/^(?:•|[-*])\s+/, '');
-      const titledPrice = entry.match(/^([^:]+):.*(?:[₱฿$€£]\s*\d|\b(?:PHP|THB|USD)\s*\d)/i);
-      const priced = titledPrice || entry.match(/^(.+?)(?:\s*:\s*|\s+(?:starts at|from)\s+|\s+)(?=[₱฿$€£\d]|(?:PHP|THB|USD)\s*\d)/i);
-      const [name, description] = entry.split(' — ', 2);
-      const candidate = (listed || description ? name : priced?.[1] ?? '').trim();
+      const named = entry.match(/^(.+?)(?:\s*:\s*|\s+[—–-]\s+)/);
+      const qualifiedPrice = entry.match(/^(.+?)\s+(?:starting (?:at|from)|starts? at|from|costs?|priced at)\s+(?=(?:[₱฿$€£]\s*|(?:PHP|THB|USD)\s*)?\d)/i);
+      const barePrice = entry.match(/^(.+?)\s+(?=[₱฿$€£]\s*\d|(?:PHP|THB|USD)\s*\d|\d[\d,.]*(?:\s+(?:pesos?|baht|dollars?|PHP|THB|USD)\b|\s*$))/i);
+      const candidate = (named?.[1] || qualifiedPrice?.[1] || barePrice?.[1] || (listed ? entry : '')).trim();
       if (!candidate || candidate.length > 100 || /[<>]/.test(candidate)) continue;
       const key = clinicServiceKey(candidate);
       if (!options.has(key)) options.set(key, candidate);
@@ -1563,7 +1569,7 @@
       form.className = 'clinic-form clinic-approved-facts-form';
       form.innerHTML = `<div class="clinic-setup-title"><h2>Clinic facts</h2><small>Messenger</small></div>
         <label>Services<textarea name="services" required maxlength="900"></textarea></label>
-        <p class="clinic-facts-hint">Use one service per line with the name first, then the price or notes. Keep patient details out.</p>
+        <p class="clinic-facts-hint">Use one service per line, such as “Cleaning: ₱1,500”. Use Add a service for a name without a price. Keep patient details out.</p>
         <details class="clinic-add-service">
           <summary>Add a service</summary>
           <div class="clinic-service-fields">
@@ -1735,6 +1741,7 @@
       </div>
       <button type="button" class="clinic-secondary" data-choose-eden hidden>Use Eden Calendar</button>
       <ul class="clinic-auto-booking-rules" aria-label="Services with automatic booking"></ul>
+      <p class="clinic-save-status" role="status" data-booking-list-status></p>
       <form class="clinic-form">
         <label>Service <select name="service" aria-describedby="clinic-booking-service-help" required></select></label>
         <p id="clinic-booking-service-help">Choose a saved service from Clinic facts.</p>
@@ -1765,7 +1772,8 @@
     const windowList = form.querySelector('[data-booking-windows]');
     const addWindow = form.querySelector('[data-add-window]');
     const save = form.querySelector('[type="submit"]');
-    const note = host.querySelector('[role="status"]');
+    const note = host.querySelector('form + [role="status"]');
+    const listNote = host.querySelector('[data-booking-list-status]');
     const list = host.querySelector('ul');
     const chooseEden = host.querySelector('[data-choose-eden]');
     const overviewAction = channelButton('Manage automatic booking', () =>
@@ -1897,22 +1905,29 @@
       if (writing || !current()) return;
       writing = true;
       render();
-      delete note.dataset.kind;
-      note.textContent = 'Saving booking settings…';
+      const turningOff = changes.p_enabled === false;
+      const result = turningOff ? listNote : note;
+      const name = turningOff ? serviceLabel(optionsFromFacts().get(changes.p_service) || changes.p_service) : '';
+      for (const message of [note,listNote]) {
+        delete message.dataset.kind;
+        message.textContent = '';
+      }
+      result.textContent = turningOff ? `Turning off automatic booking for ${name}…` : 'Saving booking settings…';
       try {
         const { data, error } = await rpc(changes);
         if (!current()) return;
         if (error || !data?.enrolled) throw error || Error('Booking beta is unavailable');
         settings = data;
-        select();
-        note.dataset.kind = 'success';
-        note.textContent = changes.p_select_eden
+        if (!turningOff || editing?.service === changes.p_service) select();
+        result.dataset.kind = 'success';
+        result.textContent = turningOff ? `Automatic booking turned off for ${name}.`
+          : changes.p_select_eden
           ? 'Eden Calendar is selected. Choose the services you want Eden to book.'
-          : changes.p_enabled || changes.p_windows
-          ? 'Automatic booking settings saved.'
-          : 'Automatic booking turned off for this service.';
+          : 'Automatic booking settings saved.';
       } catch {
-        if (current()) note.textContent = 'Couldn’t confirm the change. Reopen Clinic Profile to check the saved settings, or try again.';
+        if (current()) result.textContent = turningOff
+          ? `Couldn’t confirm that automatic booking was turned off for ${name}. Try again.`
+          : 'Couldn’t confirm the change. Reopen Clinic Profile to check the saved settings, or try again.';
       } finally {
         writing = false;
         if (current()) render();
@@ -1974,9 +1989,6 @@
     const locationId = byId('clinic-location').value;
     const location = state.locations.find(row=>row.id===locationId);
     if (!location || !canManageClinic) return;
-    const clinicName = state.accounts.find(row => row.id === byId('clinic-account').value)?.name;
-    byId('clinic-profile-location').textContent = clinicName && state.locations.length > 1 && clinicName !== location.name
-      ? `${clinicName} · ${location.name}` : clinicName || location.name;
     const facts = byId('clinic-approved-facts');
     const factsStatus = document.createElement('span');
     factsStatus.id = 'clinic-profile-facts-status';
@@ -2259,7 +2271,6 @@
 
   function renderConnectClinic() {
     const clinic = state.locations.find(row=>row.id===byId('clinic-location').value);
-    byId('clinic-connect-location').textContent = clinic?.name || '';
     const connected = channelSteps.filter(step=>step.link.dataset.connected==='true').length;
     byId('clinic-connect-progress').textContent = connected + ' of ' + channelSteps.length + ' connected';
     if (window.edenClinicPreview && canManageClinic && clinic) {
@@ -3216,7 +3227,6 @@
     dailyEvents = mergeDailyActivity(inbox, bookings);
     renderDailyInbox();
     renderTodayAppointments(locationId);
-    byId('clinic-daily-location').textContent = state.locations.find(row=>row.id===locationId)?.name || '';
     daily.hidden = false;
     updateHeroAction();
   }
@@ -4332,6 +4342,7 @@
     }
     const accountId = byId('clinic-account').value;
     const locationId = byId('clinic-location').value;
+    if (!quiet) renderWorkspaceIdentity(accountId, locationId);
     if (!accountId || !locationId) {
       byId('clinic-overview-revenue').textContent = 'No clinic location is available.';
       return;
@@ -4413,7 +4424,6 @@
       const openReportHere = openRequestedReport && canManageClinic &&
         (!query.has('location') || query.get('location')===locationId);
       openRequestedReport = false;
-      byId('clinic-revenue-location').textContent = canManageClinic ? clinicName : '';
       ClinicRescue.reports({client:state.client,locationId,clinicName,manager:canManageClinic,owner:isClinicOwner,operationsAvailable,email:state.session?.user.email,
         timezone,onCurrencySaved:currency=>{
           if (byId('clinic-location').value===locationId) state.visitCurrency = currency;
@@ -4427,7 +4437,6 @@
       state.connections = connections;
       if (canManageClinic) {
         overviewLocation = {accountId,locationId};
-        byId('clinic-overview-location').textContent = state.locations.find(row=>row.id===locationId)?.name || '';
         const reportLink = byId('clinic-overview-open-report');
         workspaceViews.links.overview.href = '/clinic/?' + new URLSearchParams({view:'overview',account:accountId,location:locationId});
         workspaceViews.links.revenue.href = '/clinic/?' + new URLSearchParams({view:'revenue',account:accountId,location:locationId});
@@ -5183,6 +5192,7 @@
 
   async function authenticated(session) {
     state.session = session;
+    renderWorkspaceIdentity();
     operationsAvailable = false;
     workspaceViews.operatorPanel.hidden = true;
     workspaceViews.operatorPanel.replaceChildren();
@@ -5349,6 +5359,7 @@
   byId('clinic-account').addEventListener('change', () => {
     workspaceViews.ownerSupport.replaceChildren();
     delete workspaceViews.ownerSupport.dataset.location;
+    renderWorkspaceIdentity();
     clearWorkspaceAlerts();
     clearOwnerOverview();
     clearRevenueView();

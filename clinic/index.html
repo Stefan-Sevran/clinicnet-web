@@ -23,7 +23,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <link rel="icon" type="image/png" href="/assets/clinicnet-favicon.png?v=brand-3">
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="stylesheet" href="/assets/desktop-navigation.css">
-<link rel="stylesheet" href="/assets/clinic.css?v=clinic-setup-4">
+<link rel="stylesheet" href="/assets/clinic.css?v=clinic-setup-5">
 <link rel="stylesheet" href="/assets/ask-eden.css?v=feedback-2">
 <link rel="stylesheet" href="/assets/brand-actions.css?v=1">
 <script src="/assets/navigation.js?v=2"></script>
@@ -33,7 +33,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script defer src="/assets/clinic-rescue.js?v=visit-review-clarity-1"></script>
 <script defer src="/assets/clinic-operations.js?v=3"></script>
-<script defer src="/assets/clinic.js?v=clinic-setup-4"></script>
+<script defer src="/assets/clinic.js?v=clinic-setup-5"></script>
 </head><body data-page="clinic" data-header="visible" data-footer="visible">
 <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="ecn-site-header">
@@ -138,7 +138,7 @@ fetchpriority="high"
         <header class="clinic-connect-heading">
           <div>
             <h1 id="clinic-connect-title">Connect your clinic</h1>
-            <p id="clinic-connect-location"></p>
+            <p id="clinic-connect-location" class="clinic-workspace-context"></p>
           </div>
           <p id="clinic-connect-progress" class="clinic-connect-progress" role="status"></p>
         </header>
@@ -266,7 +266,7 @@ fetchpriority="high"
       <section id="clinic-owner-overview" aria-labelledby="clinic-overview-title" hidden>
         <header class="clinic-overview-header">
           <h1 id="clinic-overview-title">Owner Overview</h1>
-          <p id="clinic-overview-location"></p>
+          <p id="clinic-overview-location" class="clinic-workspace-context"></p>
         </header>
         <div class="clinic-overview-grid">
           <section class="clinic-overview-panel" aria-labelledby="clinic-overview-revenue-title">
@@ -282,7 +282,7 @@ fetchpriority="high"
       </section>
       <div id="clinic-daily" class="clinic-daily" hidden>
         <header class="clinic-workspace-heading clinic-daily-heading">
-          <div><h1>Daily Action</h1><p id="clinic-daily-location"></p></div>
+          <div><h1>Daily Action</h1><p id="clinic-daily-location" class="clinic-workspace-context"></p></div>
           <div class="clinic-daily-shortcuts">
             <button id="clinic-daily-attention" type="button"><strong id="clinic-attention-count">0</strong> Needs attention</button>
             <a href="#clinic-today-title"><strong id="clinic-today-count">0</strong> Booked today</a>
@@ -339,7 +339,7 @@ fetchpriority="high"
       </div>
       <section id="clinic-revenue-view" aria-labelledby="clinic-revenue-title" hidden>
         <header class="clinic-workspace-heading">
-          <div><h1 id="clinic-revenue-title" tabindex="-1">Revenue Rescue</h1><p id="clinic-revenue-location"></p></div>
+          <div><h1 id="clinic-revenue-title" tabindex="-1">Revenue Rescue</h1><p id="clinic-revenue-location" class="clinic-workspace-context"></p></div>
         </header>
         <details id="clinic-rescue" class="clinic-rescue" hidden>
           <summary hidden tabindex="-1">Revenue Rescue Reports</summary>

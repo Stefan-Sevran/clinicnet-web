@@ -137,6 +137,10 @@ for (const role of roles) {
         }
         if (['workspace_messenger_auto_booking','save_messenger_auto_booking_windows'].includes(name)) {
           if (args.p_service) bookingWrite = args;
+          if (args.p_enabled === false) {
+            const i = bookingRules.findIndex(rule=>rule.service===args.p_service);
+            if (i >= 0) bookingRules.splice(i,1);
+          }
           return {data:{enrolled:args.p_location===cebu,edenCalendar:true,multipleWindows:true,rules:bookingRules}};
         }
         if (name==='eden_save_reply_feedback') return {data:null};
@@ -306,7 +310,12 @@ for (const role of roles) {
     assert.equal(doc.activeElement.dataset.eventKey,'morning-callback');
     profileNav.click();
     assert.equal(doc.querySelector('#clinic-profile-view').hidden,false);
-    assert.match(doc.querySelector('#clinic-profile-location').textContent,/Eden fixture · Cebu/);
+    const subtitles = [...doc.querySelectorAll('.clinic-workspace-context')];
+    assert.equal(subtitles.length,6);
+    for (const subtitle of subtitles) {
+      assert.equal(subtitle.previousElementSibling.tagName,'H1');
+      assert.equal(subtitle.textContent,'Eden fixture · Cebu fixture');
+    }
     assert.equal(new URL(profileNav.href).searchParams.get('location'),cebu);
     await until(()=>Boolean(doc.querySelector('.clinic-approved-facts-form')));
     const approvedForm = doc.querySelector('.clinic-approved-facts-form');
@@ -341,7 +350,10 @@ for (const role of roles) {
     approvedForm.elements.services.value = [
       'Dental cleaning: standard ₱1,500; extended ₱2,500 if the dentist recommends extra time',
       'Consultation: ₱500; credited toward whitening',
-      'Teeth whitening: dentist-supervised take-home tray kit ₱5,000'
+      'Teeth whitening: dentist-supervised take-home tray kit ₱5,000',
+      'Special tooth service starting at 25000 pesos',
+      'Dental 3D imaging from PHP 2000',
+      '• Follow-up exam starts at ₱800'
     ].join('\n');
     approvedForm.querySelector('[data-service-name]').value = 'Retainer fitting';
     approvedForm.querySelector('[data-service-details]').value = '₱800';
@@ -353,7 +365,8 @@ for (const role of roles) {
     await until(()=>doc.querySelector('#clinic-profile-facts-status').textContent==='Approved');
     assert.equal(factsWrites,1);
     assert.equal(approvedFacts.hours,'Fixture hours');
-    assert.deepEqual(options(),['','cleaning','consultation','teeth whitening','retainer fitting']);
+    assert.deepEqual(options(),['','cleaning','consultation','teeth whitening','special tooth service',
+      'dental 3d imaging','follow-up exam','retainer fitting']);
     bookingService.value = 'cleaning';
     booking.elements.opens.value = '10:00';
     booking.elements.closes.value = '16:00';
@@ -370,14 +383,21 @@ for (const role of roles) {
     weekend.querySelector('[name=weekdays][value="1"]').checked = false;
     weekend.querySelector('[name=weekdays][value="6"]').checked = true;
     booking.dispatchEvent(new win.Event('submit',{cancelable:true}));
-    await until(()=>doc.querySelector('.clinic-auto-booking > [role=status]').textContent==='Automatic booking settings saved.');
+    await until(()=>doc.querySelector('.clinic-auto-booking form + [role=status]').textContent==='Automatic booking settings saved.');
     assert.equal(bookingWrite.p_service,'cleaning');
     assert.equal(bookingWrite.p_notice,30);
     assert.equal(JSON.stringify(bookingWrite.p_windows),JSON.stringify([
       {days:[1],opens:'10:00',closes:'18:00'},{days:[6],opens:'12:00',closes:'15:00'}
     ]));
     assert.equal(doc.querySelector('[data-facts-status]').dataset.kind,'success');
-    assert.equal(doc.querySelector('.clinic-auto-booking > [role=status]').dataset.kind,'success');
+    assert.equal(doc.querySelector('.clinic-auto-booking form + [role=status]').dataset.kind,'success');
+    const turnOff = [...doc.querySelectorAll('.clinic-auto-booking-rules button')]
+      .find(button=>button.textContent==='Turn off for Legacy exam');
+    turnOff.click();
+    const listStatus = doc.querySelector('[data-booking-list-status]');
+    await until(()=>listStatus.textContent==='Automatic booking turned off for Legacy exam.');
+    assert.equal(doc.querySelector('.clinic-auto-booking form + [role=status]').textContent,'');
+    assert.equal(doc.querySelector('.clinic-auto-booking-rules').textContent,'');
     assert.match((await askEden('Why was this visit counted in the settlement?')).textContent,/View counted visits/);
     doc.querySelector('#clinic-open-settings').click();
     assert.equal(doc.querySelector('#clinic-settings-view').hidden,false);

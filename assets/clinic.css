@@ -1291,3 +1291,16 @@ body.clinic-workspace-signed-in #clinic-dashboard .clinic-inbox-filters button[a
 .clinic-native-day article + article { border-top: 1px solid #ede5fa; padding-top: .5rem; margin-top: .55rem; }
 .clinic-native-calendar form { margin: .75rem 0; }
 .clinic-native-calendar fieldset { display: grid; gap: .7rem; padding: .75rem; border: 1px solid #ede5fa; border-radius: .65rem; }
+
+
+#clinic-dashboard .clinic-workspace-context {
+  margin: 0;
+  padding: 0;
+  color: #605573;
+  font-size: .925rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: .01em;
+}
+#clinic-dashboard h1:has(+ .clinic-workspace-context) { margin-block-end: .25rem; }
+.clinic-auto-booking [data-booking-list-status]:not(:empty) { margin-block-end: 1rem; }
