@@ -350,7 +350,13 @@ for (const role of roles) {
     approvedForm.elements.services.value = [
       'Dental cleaning: standard ₱1,500; extended ₱2,500 if the dentist recommends extra time',
       'Consultation: ₱500; credited toward whitening',
-      'Teeth whitening: dentist-supervised take-home tray kit ₱5,000',
+      'Teeth whitening: 500 Pesos',
+      'Teeth whitening - 500 Pesos',
+      'Teeth whitening—₱500',
+      'Teeth whitening (from PHP 500)',
+      'Teeth whitening：500 Pesos',
+      'Teeth whitening = 500 pesos',
+      'X-ray follow-up (in clinic) | ₱500',
       'Special tooth service starting at 25000 pesos',
       'Dental 3D imaging from PHP 2000',
       '• Follow-up exam starts at ₱800'
@@ -365,7 +371,7 @@ for (const role of roles) {
     await until(()=>doc.querySelector('#clinic-profile-facts-status').textContent==='Approved');
     assert.equal(factsWrites,1);
     assert.equal(approvedFacts.hours,'Fixture hours');
-    assert.deepEqual(options(),['','cleaning','consultation','teeth whitening','special tooth service',
+    assert.deepEqual(options(),['','cleaning','consultation','teeth whitening','x-ray follow-up (in clinic)','special tooth service',
       'dental 3d imaging','follow-up exam','retainer fitting']);
     bookingService.value = 'cleaning';
     booking.elements.opens.value = '10:00';

@@ -1522,14 +1522,24 @@
     return ['teeth cleaning', 'dental cleaning', 'standard cleaning'].includes(key) ? 'cleaning' : key;
   }
 
+  const clinicPriceStart = /(?:[₱฿$€£]\s*|(?:PHP|THB|USD)\s*)?\d/.source;
+  const clinicPriceQualifier = /(?:starting (?:at|from)|starts? (?:at|from)|from|costs?|priced at)/.source;
+  const clinicServicePriceSeparator = new RegExp(
+    String.raw`^(.+?)\s*(?:[-—–=|]\s*|\(\s*)(?:${clinicPriceQualifier}\s+)?(?=${clinicPriceStart})`, 'i'
+  );
+  const clinicServiceQualifiedPrice = new RegExp(
+    String.raw`^(.+?)\s+${clinicPriceQualifier}\s+(?=${clinicPriceStart})`, 'i'
+  );
+
   function clinicServiceOptions(services = '') {
     const options = new Map();
     for (const line of services.split(/\r?\n/)) {
       const text = line.trim();
       const listed = /^(?:•|[-*])\s+/.test(text);
       const entry = text.replace(/^(?:•|[-*])\s+/, '');
-      const named = entry.match(/^(.+?)(?:\s*:\s*|\s+[—–-]\s+)/);
-      const qualifiedPrice = entry.match(/^(.+?)\s+(?:starting (?:at|from)|starts? at|from|costs?|priced at)\s+(?=(?:[₱฿$€£]\s*|(?:PHP|THB|USD)\s*)?\d)/i);
+      const named = entry.match(/^(.+?)(?:\s*[:：]\s*|\s+[—–-]\s+)/) ||
+        entry.match(clinicServicePriceSeparator);
+      const qualifiedPrice = entry.match(clinicServiceQualifiedPrice);
       const barePrice = entry.match(/^(.+?)\s+(?=[₱฿$€£]\s*\d|(?:PHP|THB|USD)\s*\d|\d[\d,.]*(?:\s+(?:pesos?|baht|dollars?|PHP|THB|USD)\b|\s*$))/i);
       const candidate = (named?.[1] || qualifiedPrice?.[1] || barePrice?.[1] || (listed ? entry : '')).trim();
       if (!candidate || candidate.length > 100 || /[<>]/.test(candidate)) continue;
