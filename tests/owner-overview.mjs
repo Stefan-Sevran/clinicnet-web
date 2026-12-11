@@ -42,6 +42,8 @@ for (const role of roles) {
     let approvedFacts = null;
     let supportPending = true;
     let factsWrites = 0;
+    const bookingRules = [{service:'legacy exam',weekday_hours:[1],opens_at:'10:00',closes_at:'16:00',duration_minutes:30}];
+    let bookingWrite;
     let editorRequests = 0;
     let configReads = 0;
     let sessionChecks = 0;
@@ -132,6 +134,10 @@ for (const role of roles) {
             approvedFacts = {...args.p_facts,profileApprovedAt:'2026-11-21T04:00:00Z'};
           }
           return {data:approvedFacts};
+        }
+        if (name==='workspace_messenger_auto_booking') {
+          if (args.p_service) bookingWrite = args;
+          return {data:{enrolled:args.p_location===cebu,edenCalendar:true,rules:bookingRules}};
         }
         if (name==='eden_save_reply_feedback') return {data:null};
         if (name==='eden_support_notifications') return {data:args.p_location===cebu && supportPending ?
@@ -304,30 +310,53 @@ for (const role of roles) {
     assert.equal(new URL(profileNav.href).searchParams.get('location'),cebu);
     await until(()=>Boolean(doc.querySelector('.clinic-approved-facts-form')));
     const approvedForm = doc.querySelector('.clinic-approved-facts-form');
-    assert.match(approvedForm.textContent,/I approve these facts for patient-facing use on Messenger/);
+    assert.match(approvedForm.textContent,/I approve these clinic facts for patient-facing use/);
     const editor = doc.querySelector('#clinic-profile-website_chat');
-    assert.equal(editor.textContent,'Edit AI receptionist');
-    approvedForm.querySelector('a[href="#clinic-profile-website_chat"]').click();
-    assert.equal(doc.activeElement,editor);
-    assert.equal(editorRequests,0);
-    approvedForm.querySelector('a[href="#clinic-profile-ai_phone"]').click();
-    assert.equal(doc.activeElement,doc.querySelector('#clinic-profile-ai_phone'));
+    assert.equal(editor.textContent,'Open receptionist setup');
     editor.click();
-    assert.equal(doc.querySelector('#clinic-setup-view').hidden,true);
+    const websiteSetup = doc.querySelector('#clinic-channel-website_chat');
+    assert.equal(websiteSetup.open,true);
+    assert.equal(doc.querySelector('#clinic-setup-view').hidden,false);
+    assert.equal(new URL(win.location.href).origin,'https://workspace.test');
+    assert.equal(editorRequests,0);
+    [...websiteSetup.querySelectorAll('button')].find(button=>button.textContent==='Back to clinic profile').click();
+    assert.equal(doc.activeElement.id,'clinic-profile-title');
     assert.equal(new URL(win.location.href).searchParams.get('view'),'profile');
-    const editorStatus = doc.querySelector('#clinic-profile-editor-status');
-    await until(()=>editorStatus.dataset.kind==='error');
-    assert.match(editorStatus.textContent,/AI receptionist editor is temporarily unavailable/);
-    assert.equal(editorRequests,1);
-    assert.equal(editor.disabled,false);
+
     doc.querySelector('#clinic-profile-facebook_messenger').click();
     assert.equal(doc.activeElement,approvedForm.elements.services);
     for (const area of approvedForm.querySelectorAll('textarea')) area.value = 'Fixture '+area.name;
+    await until(()=>Boolean(doc.querySelector('.clinic-auto-booking select')));
+    const booking = doc.querySelector('.clinic-auto-booking form');
+    const bookingService = booking.elements.service;
+    const options = () => Array.from(bookingService.options, option=>option.value);
+    assert.deepEqual(options(),['']);
+    const legacy = [...doc.querySelectorAll('.clinic-auto-booking button')].find(button=>button.textContent==='Edit legacy exam');
+    legacy.click();
+    assert.equal(bookingService.value,'legacy exam');
+    assert.equal(bookingService.disabled,true);
+    booking.querySelector('[data-clear]').click();
+    assert.deepEqual(options(),['']);
+
+    approvedForm.querySelector('[data-service-name]').value = 'Standard cleaning';
+    approvedForm.querySelector('[data-service-details]').value = '₱800';
+    approvedForm.querySelector('[data-add-service]').click();
+    assert.deepEqual(options(),['']);
+    assert.match(approvedForm.elements.services.value,/Fixture services\n• Standard cleaning — ₱800/);
     approvedForm.elements.approved.checked = true;
     approvedForm.dispatchEvent(new win.Event('submit',{cancelable:true}));
-    await until(()=>approvedForm.textContent.includes('Approved facts saved'));
+    await until(()=>doc.querySelector('#clinic-profile-facts-status').textContent==='Approved');
     assert.equal(factsWrites,1);
     assert.equal(approvedFacts.hours,'Fixture hours');
+    assert.deepEqual(options(),['','cleaning']);
+    bookingService.value = 'cleaning';
+    booking.elements.opens.value = '10:00';
+    booking.elements.closes.value = '16:00';
+    booking.querySelector('[name="weekdays"][value="1"]').checked = true;
+    booking.dispatchEvent(new win.Event('submit',{cancelable:true}));
+    await until(()=>doc.querySelector('.clinic-auto-booking > [role=status]').textContent==='Automatic booking settings saved.');
+    assert.equal(bookingWrite.p_service,'cleaning');
+    assert.equal(bookingWrite.p_notice,30);
     assert.match((await askEden('Why was this visit counted in the settlement?')).textContent,/View counted visits/);
     doc.querySelector('#clinic-open-settings').click();
     assert.equal(doc.querySelector('#clinic-settings-view').hidden,false);

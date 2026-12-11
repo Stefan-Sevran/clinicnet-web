@@ -14,8 +14,8 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
 .clinic-panel p { margin: 0; color: #5c5872; line-height: 1.5; }
 .clinic-form label, .clinic-selectors label { display: grid; gap: 8px; color: #3c3555; font-size: .87rem; font-weight: 700; }
 .clinic-form-row { display: flex; gap: 10px; margin-top: 8px; }
-.clinic-form input, .clinic-selectors select { box-sizing: border-box; width: 100%; min-height: 46px; padding: 11px 13px; border: 1px solid #d8d1e8; border-radius: 10px; background: #fff; color: #242039; font: inherit; }
-.clinic-form input:focus, .clinic-selectors select:focus, .clinic-panel button:focus-visible, .clinic-toolbar button:focus-visible { outline: 3px solid #a790f0; outline-offset: 2px; }
+.clinic-form :is(input, select), .clinic-selectors select { box-sizing: border-box; width: 100%; min-height: 46px; padding: 11px 13px; border: 1px solid #d8d1e8; border-radius: 10px; background: #fff; color: #242039; font: inherit; }
+.clinic-form :is(input, select):focus, .clinic-selectors select:focus, .clinic-panel button:focus-visible, .clinic-toolbar button:focus-visible { outline: 3px solid #a790f0; outline-offset: 2px; }
 .clinic-panel button, .clinic-toolbar button { min-height: 44px; padding: 10px 17px; border: 0; border-radius: 10px; background: #5130ab; color: #fff; font: inherit; font-weight: 750; cursor: pointer; }
 .clinic-panel button:hover, .clinic-toolbar button:hover { background: #382078; }
 .clinic-panel button:disabled { cursor: not-allowed; opacity: .55; }
@@ -37,7 +37,37 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
 .clinic-booking-days label { display: inline-flex; align-items: center; gap: 5px; }
 .clinic-booking-days input { width: auto; min-height: 0; accent-color: #5130ab; }
 .clinic-booking-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; margin-bottom: 14px; }
-.clinic-auto-booking { padding: clamp(16px, 2.5vw, 26px); }
+.clinic-auto-booking {
+  margin: 1.5rem 0 0;
+  padding: 1.35rem 0 0;
+  border: 0;
+  border-top: 1px solid #e7def4;
+  border-radius: 0;
+}
+.clinic-auto-booking .clinic-booking-scope { margin-block-start: .35rem; font-size: .85rem; }
+.clinic-setup-help { margin-block-start: .55rem; max-width: 64ch; }
+.clinic-setup-help summary, .clinic-add-service summary {
+  width: fit-content;
+  min-height: 32px;
+  color: #4c328c;
+  font-size: .85rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.clinic-setup-help summary { display: flex; gap: .4rem; align-items: center; list-style: none; }
+.clinic-setup-help summary::-webkit-details-marker { display: none; }
+.clinic-info-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 1rem;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: .72rem;
+}
+.clinic-setup-help[open] :is(p, div) { margin-block: .35rem; }
+#clinic-booking-service-help { margin-block-start: .35rem; font-size: .85rem; }
 .clinic-auto-booking > p:first-of-type { max-width: 68ch; }
 .clinic-auto-booking > :is(form, button) { margin-block-start: 16px; }
 .clinic-auto-booking [hidden] { display: none !important; }
@@ -978,15 +1008,11 @@ body[data-page="clinic"]:has(:is(#clinic-daily, #clinic-revenue-view):not([hidde
   .clinic-workspace-admin { max-width: 76rem; margin: 1rem auto; }
   .clinic-profile-overview {
     margin: 1.25rem 0 1.5rem;
-    padding: clamp(.85rem, 2.5vw, 1.5rem);
-    border: 1px solid var(--eden-workspace-border);
-    border-radius: 1rem;
-    background: #fff;
   }
   .clinic-profile-overview > h2 { margin: 0 0 .65rem; }
   .clinic-profile-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(10rem, .6fr) minmax(0, auto);
+    grid-template-columns: minmax(0, 1fr) minmax(0, .68fr) minmax(11rem, .58fr);
     gap: .45rem .85rem;
     align-items: center;
     padding: .75rem 0;
@@ -1054,6 +1080,15 @@ body[data-page="clinic"]:has(:is(#clinic-daily, #clinic-revenue-view):not([hidde
 .clinic-approved-facts-form .clinic-facts-confirm { display: flex; align-items: center; column-gap: .6rem; }
 .clinic-facts-confirm input { width: 1rem; min-height: 1rem; }
 .clinic-approved-facts-form button { justify-self: start; }
+.clinic-service-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .6rem;
+  align-items: end;
+  margin-block: .45rem;
+}
+.clinic-facts-save { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; }
+.clinic-facts-save small { color: #5c5872; }
 .clinic-support-dialog #clinic-ask-eden { margin-block: .75rem 1.25rem; }
 .clinic-support-dialog #clinic-help-question { width: 100%; box-sizing: border-box; resize: vertical; }
 .clinic-support-dialog #clinic-help-topic { width: 100%; margin: .35rem 0; }

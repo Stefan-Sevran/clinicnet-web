@@ -130,8 +130,9 @@ for (const requestedLocation of [null, locationId, 'other']) {
       const guide = website.querySelector('.clinic-website-connection');
       assert.equal(guide.open,false);
       assert.equal(guide.querySelector('summary').textContent,'Connect your AI receptionist to your website');
-      const liveEditor = [...website.querySelectorAll('a')].find(link=>link.textContent==='Open editor in live Workspace');
+      const liveEditor = [...website.querySelectorAll('a')].find(link=>link.textContent==='Open live editor in a new tab');
       assert.equal(new URL(liveEditor.href).origin,'https://clinicnet.live');
+      assert.equal(liveEditor.target,'_blank');
       guide.open = true;
       [...guide.querySelectorAll('button')].find(button=>button.textContent==='Copy link').click();
       await pause(0);

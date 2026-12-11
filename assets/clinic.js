@@ -1362,7 +1362,7 @@
     const profile = document.createElement('section');
     profile.id = 'clinic-profile-view';
     profile.className = 'clinic-panel clinic-workspace-admin';
-    profile.innerHTML = '<h1 id="clinic-profile-title" tabindex="-1">Clinic profile</h1><p id="clinic-profile-location"></p><section class="clinic-profile-overview" aria-labelledby="clinic-profile-overview-title"><h2 id="clinic-profile-overview-title">Setup overview</h2><div id="clinic-profile-channels"></div><div id="clinic-profile-booking"></div><p id="clinic-profile-editor-status" class="clinic-channel-feedback" role="status"></p></section><div id="clinic-approved-facts"></div>';
+    profile.innerHTML = '<h1 id="clinic-profile-title" tabindex="-1">Clinic profile</h1><p id="clinic-profile-location"></p><section class="clinic-profile-overview" aria-labelledby="clinic-profile-overview-title"><h2 id="clinic-profile-overview-title">Setup overview</h2><div id="clinic-profile-channels"></div><div id="clinic-profile-booking"></div></section><div id="clinic-approved-facts"></div>';
     const settings = document.createElement('section');
     settings.id = 'clinic-settings-view';
     settings.className = 'clinic-workspace-admin';
@@ -1499,7 +1499,6 @@
     byId('clinic-profile-location').textContent = '';
     byId('clinic-profile-channels').replaceChildren();
     byId('clinic-profile-booking').replaceChildren();
-    byId('clinic-profile-editor-status').textContent = '';
     const facts = byId('clinic-approved-facts');
     facts.replaceChildren();
     delete facts.dataset.statusLabel;
@@ -1510,6 +1509,27 @@
     byId('clinic-overview-connections').replaceChildren();
     byId('clinic-overview-revenue').textContent = 'Loading clinic…';
     byId('clinic-overview-open-report').hidden = true;
+  }
+
+  function clinicServiceKey(name) {
+    const key = name.trim().toLowerCase().replace(/\s+/g, ' ');
+    return ['teeth cleaning', 'dental cleaning', 'standard cleaning'].includes(key) ? 'cleaning' : key;
+  }
+
+  function clinicServiceOptions(services = '') {
+    const options = new Map();
+    for (const line of services.split(/\r?\n/)) {
+      const text = line.trim();
+      const listed = /^(?:•|[-*])\s+/.test(text);
+      const entry = text.replace(/^(?:•|[-*])\s+/, '');
+      const priced = entry.match(/^(.+?)(?:\s*:\s*|\s+(?:starts at|from)\s+|\s+)(?=[₱฿$€£\d]|(?:PHP|THB|USD)\s*\d)/i);
+      const [name, description] = entry.split(' — ', 2);
+      const candidate = (listed || description ? name : priced?.[1] ?? '').trim();
+      if (!candidate || candidate.length > 100 || /[<>]/.test(candidate)) continue;
+      const key = clinicServiceKey(candidate);
+      if (!options.has(key)) options.set(key, candidate);
+    }
+    return options;
   }
 
   async function loadApprovedClinicFacts() {
@@ -1540,33 +1560,77 @@
       if (error) throw error;
       const form = document.createElement('form');
       form.className = 'clinic-form clinic-approved-facts-form';
-      form.innerHTML = `<h2>Approved clinic facts</h2>
-        <p>Update your Messenger replies here. To change Website Chat, open the <a href="#clinic-profile-website_chat">AI receptionist editor</a> below. <a href="#clinic-profile-ai_phone">AI Phone</a> has its own setup.</p>
+      form.innerHTML = `<h2>Clinic facts</h2>
         <label>Services<textarea name="services" required maxlength="900"></textarea></label>
+        <details class="clinic-add-service">
+          <summary>Add a service</summary>
+          <div class="clinic-service-fields">
+            <label>Service name<input data-service-name maxlength="100" placeholder="e.g. Dental consultation"></label>
+            <label>Price or details (optional)<input data-service-details maxlength="240" placeholder="e.g. From ₱800"></label>
+            <button class="clinic-secondary" type="button" data-add-service>Add to list</button>
+          </div>
+          <p role="status" data-add-status></p>
+        </details>
         <label>Opening hours<textarea name="hours" required maxlength="900"></textarea></label>
         <label>Address<textarea name="address" required maxlength="900"></textarea></label>
         <label>Booking instructions<textarea name="bookingRules" required maxlength="900"></textarea></label>
         <p>Use information your clinic has approved for patients. Leave out patient details.</p>
-        <label class="clinic-facts-confirm"><input name="approved" type="checkbox" required> I approve these facts for patient-facing use on Messenger.</label>
-        <button type="submit">Approve and save facts</button>
-        <p role="status"></p>`;
-      for (const link of form.querySelectorAll('a[href^="#clinic-profile-"]')) {
-        link.onclick = event => {
-          const action = byId(link.hash.slice(1));
-          if (!action) return;
-          event.preventDefault();
-          focusProfileControl(action);
-        };
-      }
+        <label class="clinic-facts-confirm"><input name="approved" type="checkbox" required> I approve these clinic facts for patient-facing use.</label>
+        <div class="clinic-facts-save">
+          <button type="submit">Save clinic facts</button>
+          <small>Used by Messenger</small>
+        </div>
+        <p role="status" data-facts-status></p>`;
+      const services = form.elements.services;
+      const serviceName = form.querySelector('[data-service-name]');
+      const serviceDetails = form.querySelector('[data-service-details]');
+      const addService = form.querySelector('[data-add-service]');
+      const addStatus = form.querySelector('[data-add-status]');
+      addService.onclick = () => {
+        const name = serviceName.value.trim();
+        const details = serviceDetails.value.trim();
+        if (!name || /[<>]/.test(name + details) || name.includes(' — ')) {
+          addStatus.textContent = 'Enter a service name. Put pricing and notes in the details field.';
+          serviceName.focus();
+          return;
+        }
+        if (clinicServiceOptions(services.value).has(clinicServiceKey(name))) {
+          addStatus.textContent = 'This service is already listed. Edit its existing line to change the details.';
+          services.focus();
+          return;
+        }
+        const line = '• ' + name + (details ? ' — ' + details : '');
+        const updated = [services.value.trimEnd(), line].filter(Boolean).join('\n');
+        if (updated.length > services.maxLength) {
+          addStatus.textContent = 'Shorten the existing service list before adding this service.';
+          return;
+        }
+        services.value = updated;
+        form.elements.approved.checked = false;
+        serviceName.value = serviceDetails.value = '';
+        addStatus.textContent = 'Added to the list. Save clinic facts to make it available for automatic booking.';
+        serviceName.focus();
+      };
+      for (const field of [serviceName,serviceDetails]) field.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        addService.click();
+      });
       let approved = data;
       for (const area of form.querySelectorAll('textarea')) area.value = data?.[area.name] || '';
-      const note = form.querySelector('[role="status"]');
+      const note = form.querySelector('[data-facts-status]');
       if (data?.profileApprovedAt) note.textContent = 'Approved '+new Date(data.profileApprovedAt).toLocaleDateString()+'.';
       form.onsubmit = async event => {
         event.preventDefault();
         if (!current() || !form.reportValidity()) return;
-        const button = form.querySelector('button');
+        const button = form.querySelector('[type="submit"]');
         if (button.disabled) return;
+        if (serviceName.value.trim() || serviceDetails.value.trim()) {
+          serviceName.closest('details').open = true;
+          addStatus.textContent = 'Add this service to the list or clear the fields before saving.';
+          serviceName.focus();
+          return;
+        }
         const facts = Object.fromEntries([...form.querySelectorAll('textarea')].map(area=>[area.name,area.value.trim()]));
         if (Object.values(facts).some(value=>!value)) {
           note.textContent = 'Enter all four clinic facts.';
@@ -1607,6 +1671,7 @@
           }
           approved = data;
           factsStatus('Approved', 'ready');
+          bookingSettings.dispatchEvent(new Event('clinic-facts-saved'));
           const messenger = selectedMessengerGuide();
           if (messenger) {
             messenger.facts = data;
@@ -1626,7 +1691,7 @@
       host.replaceChildren(form, bookingSettings);
       if (data?.profileApprovedAt) factsStatus('Approved', 'ready');
       else factsStatus('Needs review', 'pending');
-      void loadMessengerAutoBookingSettings(bookingSettings, locationId, current);
+      void loadMessengerAutoBookingSettings(bookingSettings, locationId, current, () => approved);
     } catch {
       if (!current()) return;
       clinicFactsRequest = undefined;
@@ -1636,7 +1701,7 @@
   }
 
 
-  async function loadMessengerAutoBookingSettings(host, locationId, current) {
+  async function loadMessengerAutoBookingSettings(host, locationId, current, savedFacts) {
     const rpc = settings => timedRead(state.client.rpc('workspace_messenger_auto_booking', {
       p_location: locationId, ...settings
     }));
@@ -1652,12 +1717,21 @@
     const week = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     host.className = 'clinic-booking-settings clinic-auto-booking';
     host.setAttribute('aria-labelledby', 'clinic-auto-booking-title');
-    host.innerHTML = `<h2 id="clinic-auto-booking-title">Automatic booking for Messenger</h2>
-      <p>Choose which services Eden can book automatically. When a patient agrees to a time, Eden checks your calendar and confirms the appointment if it’s available.</p>
+    host.innerHTML = `<h2 id="clinic-auto-booking-title">Automatic booking</h2>
+      <p>Choose which services Eden can book automatically. Your team doesn’t need to confirm these appointments.</p>
+      <p class="clinic-booking-scope">Available on Messenger for clinics in the beta.</p>
+      <details class="clinic-setup-help">
+        <summary><span class="clinic-info-icon" aria-hidden="true">i</span> How automatic booking works</summary>
+        <div>
+          <p><strong>With Eden Calendar.</strong> Eden checks the time the patient agrees to and confirms it if it’s free. If the first choice is taken, Eden can check an agreed backup time. If neither is free, the clinic reviews the request.</p>
+          <p><strong>Without a supported booking calendar.</strong> Eden can collect a preferred time and, when available, a backup. The clinic confirms the appointment after checking availability.</p>
+        </div>
+      </details>
       <button type="button" class="clinic-secondary" data-choose-eden hidden>Use Eden Calendar</button>
       <ul class="clinic-auto-booking-rules" aria-label="Services with automatic booking"></ul>
       <form class="clinic-form">
-        <label>Service <input name="service" maxlength="100" placeholder="e.g. Standard cleaning" required></label>
+        <label>Service <select name="service" aria-describedby="clinic-booking-service-help" required></select></label>
+        <p id="clinic-booking-service-help">Choose a saved service from Clinic facts.</p>
         <fieldset class="clinic-booking-days"><legend>Days patients can book</legend>
           ${week.map((day, index) => `<label><input type="checkbox" name="weekdays" value="${index}">${day}</label>`).join('')}
         </fieldset>
@@ -1665,7 +1739,13 @@
           <label>From <input name="opens" type="time" required></label>
           <label>Until <input name="closes" type="time" required></label>
           <label>Appointment length (min) <input name="duration" type="number" min="5" max="180" required></label>
-          <label>Advance notice (min) <input name="notice" type="number" min="0" max="1440" required></label>
+          <div>
+            <label>Advance notice (min) <input name="notice" type="number" min="0" max="1440" required></label>
+            <details class="clinic-setup-help">
+              <summary><span class="clinic-info-icon" aria-hidden="true">i</span> What’s this?</summary>
+              <p>Minimum time between booking and the appointment. With 60 minutes’ notice, a patient booking at 2 pm can choose times after 3 pm.</p>
+            </details>
+          </div>
         </div>
         <div class="clinic-auto-booking-actions">
           <button type="submit">Enable automatic booking</button>
@@ -1687,17 +1767,34 @@
       focusProfileControl(chooseEden.hidden ? host.querySelector('h2') : chooseEden), true);
     host.querySelector('h2').tabIndex = -1;
     const overviewStatus = document.createElement('span');
-    const overviewRow = profileSetupRow('Automatic booking for Messenger', overviewStatus, overviewAction);
+    const overviewRow = profileSetupRow('Automatic booking', overviewStatus, overviewAction);
     byId('clinic-profile-booking').replaceChildren(overviewRow);
     const cancelEditing = form.querySelector('[data-clear]');
     let writing = false;
     let settings = initial;
     let editing = null;
+    const serviceHelp = form.querySelector('#clinic-booking-service-help');
+    const optionsFromFacts = () => {
+      const facts = savedFacts();
+      return clinicServiceOptions(facts?.profileApprovedAt ? facts.services : '');
+    };
+    const renderServiceChoices = () => {
+      const services = optionsFromFacts();
+      const previous = editing?.service || fields.service.value;
+      fields.service.replaceChildren(new Option('Choose a service',''));
+      for (const [key, name] of services) fields.service.add(new Option(name,key));
+      if (editing && !services.has(editing.service)) fields.service.add(new Option(editing.service,editing.service));
+      fields.service.value = services.has(previous) || editing ? previous : '';
+      serviceHelp.textContent = editing && !services.has(editing.service)
+        ? 'This existing booking rule has no matching approved service. You can still edit or turn it off.'
+        : services.size ? 'Choose a saved service from Clinic facts.'
+        : 'Add a service in Clinic facts and save your changes to make it available here.';
+    };
 
     const select = (rule = null) => {
       editing = rule;
-      fields.service.value = rule?.service || '';
-      fields.service.readOnly = Boolean(rule);
+      fields.service.value = '';
+      renderServiceChoices();
       fields.opens.value = rule?.opens_at?.slice(0, 5) || '';
       fields.closes.value = rule?.closes_at?.slice(0, 5) || '';
       fields.duration.value = rule?.duration_minutes ?? 30;
@@ -1728,7 +1825,7 @@
         editRule.className = 'clinic-secondary';
         editRule.textContent = 'Edit ' + rule.service;
         editRule.disabled = writing || !settings.edenCalendar;
-        editRule.onclick = () => { select(rule); fields.opens.focus(); };
+        editRule.onclick = () => { select(rule); render(); fields.opens.focus(); };
         const disable = document.createElement('button');
         disable.type = 'button';
         disable.className = 'clinic-secondary';
@@ -1742,7 +1839,14 @@
         return item;
       }));
       for (const input of form.querySelectorAll('input, button')) input.disabled = writing;
+      fields.service.disabled = writing || Boolean(editing);
+      save.disabled = writing || (!editing && !optionsFromFacts().size);
     };
+
+    host.addEventListener('clinic-facts-saved', () => {
+      renderServiceChoices();
+      render();
+    });
 
     const update = async changes => {
       if (writing || !current()) return;
@@ -1768,12 +1872,12 @@
       }
     };
     chooseEden.onclick = () => void update({ p_select_eden: true });
-    cancelEditing.onclick = () => { select(); fields.service.focus(); };
+    cancelEditing.onclick = () => { select(); render(); fields.service.focus(); };
     form.onsubmit = event => {
       event.preventDefault();
       if (!form.reportValidity() || !settings.edenCalendar) return;
       const days = dayBoxes.filter(box => box.checked).map(box => Number(box.value));
-      const service = editing?.service || fields.service.value.trim();
+      const service = editing?.service || (optionsFromFacts().has(fields.service.value) ? fields.service.value : '');
       const minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
       const duration = Number(fields.duration.value);
       if (!service || !days.length || minutes(fields.closes.value) - minutes(fields.opens.value) < duration) {
@@ -1818,7 +1922,7 @@
     factsStatus.id = 'clinic-profile-facts-status';
     factsStatus.textContent = facts.dataset.statusLabel || 'Checking…';
     factsStatus.dataset.setupState = facts.dataset.setupState || 'pending';
-    const factsAction = channelButton('Edit Messenger facts', () => {
+    const factsAction = channelButton('Edit clinic facts', () => {
       const field = facts.querySelector('textarea');
       if (field) focusProfileControl(field);
       else {
@@ -1835,25 +1939,17 @@
       status.dataset.setupState = link.dataset.connected === 'true' ? 'ready'
         : link.dataset.connectionStatus === 'unconfigured' ? 'off' : 'pending';
       const action = channelButton({
-        website_chat:'Edit AI receptionist', facebook_messenger:'Open Messenger setup', ai_phone:'Open AI Phone setup'
-      }[channel], button => {
-        if (channel==='website_chat') {
-          void openWebsiteSetup(button, (message, kind = 'info') => {
-            const feedback = byId('clinic-profile-editor-status');
-            feedback.textContent = message;
-            feedback.dataset.kind = kind;
-          });
-        } else {
-          switchWorkspaceView('setup',true);
-          link.click();
-        }
+        website_chat:'Open receptionist setup', facebook_messenger:'Open Messenger setup', ai_phone:'Open AI Phone setup'
+      }[channel], () => {
+        switchWorkspaceView('setup',true);
+        link.click();
       }, true);
       action.id = 'clinic-profile-' + (channel === 'facebook_messenger' ? 'messenger-setup' : channel);
       return profileSetupRow(setupChannelLabels[channel], status, action);
     });
     const list = byId('clinic-profile-channels');
     const focused = list.contains(document.activeElement) && document.activeElement.id;
-    list.replaceChildren(profileSetupRow('Approved clinic facts', factsStatus, factsAction), ...rows);
+    list.replaceChildren(profileSetupRow('Clinic facts', factsStatus, factsAction), ...rows);
     if (focused) byId(focused)?.focus({preventScroll:true});
   }
 
@@ -1965,13 +2061,17 @@
       pending ? 'Waiting for the first website request.' :
       canManageClinic ? 'Set up or resume your website receptionist.' : 'A clinic owner or admin can set up the receptionist.';
     if (!canManageClinic) return;
+    row.append(channelButton('Back to clinic profile', () => {
+      switchWorkspaceView('profile',true);
+      focusProfileControl(byId('clinic-profile-title'));
+    }, true));
     if (window.edenClinicPreview) {
       const editor = document.createElement('a');
       editor.className = 'clinic-messenger-primary-link';
       editor.href = 'https://clinicnet.live/clinic/?view=setup&setup=website_chat';
       editor.target = '_blank';
       editor.rel = 'noopener noreferrer';
-      editor.textContent = 'Open editor in live Workspace';
+      editor.textContent = 'Open live editor in a new tab';
       row.append(editor);
     } else {
       row.append(channelButton(publishedWebsite || connected ? 'Open AI receptionist editor' : 'Set up AI receptionist',openWebsiteSetup));
@@ -4399,11 +4499,8 @@
     } catch { /* Keep the saved inbox status when publication cannot be verified. */ }
   }
 
-  async function openWebsiteSetup(button, feedback = (message, kind) => channelFeedback('website_chat',message,kind)) {
-    if (window.edenClinicPreview) {
-      window.location.assign('https://clinicnet.live/clinic/?view=setup&setup=website_chat');
-      return;
-    }
+  async function openWebsiteSetup(button) {
+    const feedback = (message, kind) => channelFeedback('website_chat',message,kind);
     const userId = state.session?.user?.id;
     const accountId = byId('clinic-account').value;
     const locationId = byId('clinic-location').value;
