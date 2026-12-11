@@ -33,13 +33,13 @@
     "header": true,
     "footer": true,
     "styles": [
-      "/assets/clinic.css?v=auto-booking-layout-1"
+      "/assets/clinic.css?v=setup-overview-1"
     ],
     "scripts": [
       "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js",
       "/assets/clinic-rescue.js?v=visit-review-clarity-1",
       "/assets/clinic-operations.js?v=3",
-      "/assets/clinic.js?v=auto-booking-layout-1"
+      "/assets/clinic.js?v=setup-overview-1"
     ]
   },
   {

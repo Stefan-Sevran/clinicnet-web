@@ -97,87 +97,42 @@ if(workspaceResult)return workspaceResult;
 }
 
 function updatePublicRequestForm(source) {
-  const formMarker = 'Eden public request choices v1';
+  const formMarker = 'Eden public appointment form v1';
   if (source.includes(formMarker)) return source;
   const patch = (from, to) => { source = replace(source, from, to); };
   patch('<label>Request type<select name="requestType"><option value="booking">Appointment</option><option value="question">Question for the clinic</option></select></label>', '');
   patch('<h2 id="requestHeading" tabindex="-1">Request an appointment</h2>',
     `<!-- ${formMarker} --><h2 id="requestHeading" tabindex="-1">Request an appointment</h2>
-    <fieldset class="request-choices" aria-label="How can we help?">
-      <label><input type="radio" name="requestType" value="booking" checked><span>Request a time</span></label>
-      <label><input type="radio" name="requestType" value="question"><span>Ask the clinic</span></label>
-    </fieldset>`);
-  patch('<label>Service or question<input name="service"', '<label><span id="requestServiceLabel">Service</span><input name="service"');
-  patch('<p class="hint">A request is not a confirmed appointment. Please avoid medical details here.</p>',
-    '<p class="hint" id="requestHint">The clinic will confirm your appointment. Please avoid sharing medical details here.</p>');
-  patch('.request label{display:grid;', `.request .request-choices{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px;border:0;padding:0;min-width:0}
-.request .request-choices label{display:block;position:relative;flex:1 1 145px}
-.request .request-choices input{position:absolute;opacity:0;width:1px;height:1px;padding:0}
-.request-choices span{display:grid;place-items:center;min-height:44px;padding:8px 14px;border:1px solid currentColor;border-radius:10px;cursor:pointer}
-.request-choices input:checked+span{background:var(--ink,#13364a);color:#fff;border-color:transparent}
-.request-choices input:focus-visible+span{outline:2px solid currentColor;outline-offset:3px}
-.request label[hidden]{display:none}
-.request label{display:grid;`);
+    <p class="hint">Have a question? <a id="requestChatLink" href="#receptionist">Ask our AI receptionist</a></p>`);
+  patch('<label>Service or question<input name="service" required maxlength="160">',
+    '<label>What would you like to book?<input name="service" required maxlength="160" placeholder="e.g. Cleaning or consultation">');
+  patch('<button class="primary">Send request</button>', '<button class="primary">Send appointment request</button>');
   patch(/const receptionistClient\s*=\s*("(?:\\.|[^"\\])*");/, (_, encoded) => {
     let client = JSON.parse(encoded);
-    client = replace(client, '    if (!draft || reviewedDraft === draft) return;',
-      "    if (!draft || reviewedDraft === draft || form.elements.requestType.value !== 'booking') return;");
-    client = replace(client, '    if (requestPending) return;\n    get(\'formStatus\').textContent = draft',
-      `    if (requestPending) return;
-    if (form.elements.requestType.value !== 'booking') {
-      form.elements.requestType.value = 'booking';
-      switchRequestType();
-    }
-    get('formStatus').textContent = draft`);
     client = replace(client, `  function syncRequestType() {
     const booking = form.elements.requestType.value === 'booking';
     form.elements.preferredTime.required = booking;
     form.elements.preferredTime.closest('label').hidden = !booking;
   }
   form.elements.requestType.onchange = syncRequestType;
-  syncRequestType();`, `  const serviceDrafts = { booking: '', question: '' };
-  let previousType = form.elements.requestType.value;
-  function syncRequestType() {
-    const booking = form.elements.requestType.value === 'booking';
-    form.elements.preferredTime.required = booking;
-    form.elements.preferredTime.closest('label').hidden = !booking;
-    get('requestHeading').textContent = booking ? 'Request an appointment' : 'Ask the clinic';
-    get('requestServiceLabel').textContent = booking ? 'Service' : 'Your question';
-    get('requestHint').textContent = booking
-      ? 'The clinic will confirm your appointment. Please avoid sharing medical details here.'
-      : 'The clinic will reply using the contact details you provide. Please avoid sharing medical details here.';
-    form.querySelector('button').textContent = booking ? 'Send request' : 'Send question';
-  }
-  function switchRequestType() {
-    const type = form.elements.requestType.value;
-    if (type === previousType) return;
-    serviceDrafts[previousType] = form.elements.service.value;
-    form.elements.service.value = serviceDrafts[type];
-    previousType = type;
-    form.elements.consent.checked = false;
-    get('formStatus').textContent = '';
-    syncRequestType();
-    if (type === 'booking' && draft) setDraft(draft);
-  }
-  form.addEventListener('change', event => {
-    if (event.target.name === 'requestType') switchRequestType();
-  });
-  syncRequestType();`);
-    client = replace(client, '      form.reset();\n      syncRequestType();', `      if (question) {
-        serviceDrafts.question = '';
-        form.elements.service.value = '';
-        form.elements.consent.checked = false;
-      } else {
-        form.reset();
-        serviceDrafts.booking = '';
-      }
-      syncRequestType();`);
-    client = replace(client, '      if (draft === reviewedDraft || (draft && signature(draft) === key)) {',
-      '      if (!question && (draft === reviewedDraft || (draft && signature(draft) === key))) {');
-    client = replace(client, '    requestPending = button.disabled = true;',
-      "    requestPending = button.disabled = form.querySelector('.request-choices').disabled = true;");
-    client = replace(client, '      requestPending = button.disabled = false;',
-      "      requestPending = button.disabled = form.querySelector('.request-choices').disabled = false;");
+  syncRequestType();`, `  get('requestChatLink').addEventListener('click', event => {
+    event.preventDefault();
+    get('receptionist').scrollIntoView({block:'start'});
+    chatText.focus();
+  });`);
+    client = replace(client, `    const question = data.requestType === 'question';
+    if (question) data.preferredTime = '';
+    const key = question ? 'question:' + signature(data) : signature(data);`,
+      `    data.requestType = 'booking';
+    const key = signature(data);`);
+    client = replace(client, 'if (!question && reviewedDraft)', 'if (reviewedDraft)');
+    client = replace(client, 'if (!question && recap)', 'if (recap)');
+    client = replace(client, 'if (!isOwnerTest && !question) requestSent', 'if (!isOwnerTest) requestSent');
+    client = replace(client, `(question ? 'Question submitted. The clinic team will follow up.' : 'Request submitted. The clinic team will confirm availability.');
+      form.reset();
+      syncRequestType();`, `'Request submitted. The clinic team will confirm availability.';
+      form.reset();`);
+    client = client.replaceAll('select Send request on the form', 'select Send appointment request on the form');
     execFileSync(process.execPath, ['--input-type=module', '--check'], {input:client, stdio:['pipe','inherit','inherit']});
     return 'const receptionistClient = '+JSON.stringify(client)+';';
   });

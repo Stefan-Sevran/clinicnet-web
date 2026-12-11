@@ -1362,7 +1362,7 @@
     const profile = document.createElement('section');
     profile.id = 'clinic-profile-view';
     profile.className = 'clinic-panel clinic-workspace-admin';
-    profile.innerHTML = '<h1 id="clinic-profile-title" tabindex="-1">Clinic profile</h1><p id="clinic-profile-location"></p><div id="clinic-approved-facts"></div><div id="clinic-profile-channels"></div><p id="clinic-profile-editor-status" class="clinic-channel-feedback" role="status"></p>';
+    profile.innerHTML = '<h1 id="clinic-profile-title" tabindex="-1">Clinic profile</h1><p id="clinic-profile-location"></p><section class="clinic-profile-overview" aria-labelledby="clinic-profile-overview-title"><h2 id="clinic-profile-overview-title">Setup overview</h2><div id="clinic-profile-channels"></div><div id="clinic-profile-booking"></div><p id="clinic-profile-editor-status" class="clinic-channel-feedback" role="status"></p></section><div id="clinic-approved-facts"></div>';
     const settings = document.createElement('section');
     settings.id = 'clinic-settings-view';
     settings.className = 'clinic-workspace-admin';
@@ -1498,8 +1498,12 @@
     byId('clinic-overview-location').textContent = '';
     byId('clinic-profile-location').textContent = '';
     byId('clinic-profile-channels').replaceChildren();
+    byId('clinic-profile-booking').replaceChildren();
     byId('clinic-profile-editor-status').textContent = '';
-    byId('clinic-approved-facts').replaceChildren();
+    const facts = byId('clinic-approved-facts');
+    facts.replaceChildren();
+    delete facts.dataset.statusLabel;
+    delete facts.dataset.setupState;
     clinicFactsRequest = undefined;
     byId('clinic-home-attention').textContent = 'Review Daily Action';
     byId('clinic-home-appointments').textContent = 'Open today’s appointments';
@@ -1518,7 +1522,18 @@
     clinicFactsRequest = request;
     const current = () => clinicFactsRequest===request && state.session?.user?.id===userId &&
       byId('clinic-location').value===locationId && canManageClinic;
+    const factsStatus = (label, state) => {
+      host.dataset.statusLabel = label;
+      host.dataset.setupState = state;
+      const status = byId('clinic-profile-facts-status');
+      if (status) {
+        status.textContent = label;
+        status.dataset.setupState = state;
+      }
+    };
     empty(host,'Loading approved facts…');
+    byId('clinic-profile-booking').replaceChildren();
+    factsStatus('Checking…', 'pending');
     try {
       const {data,error} = await timedRead(state.client.rpc('workspace_clinic_facts',{p_location:locationId}));
       if (!current()) return;
@@ -1591,6 +1606,7 @@
             throw error;
           }
           approved = data;
+          factsStatus('Approved', 'ready');
           const messenger = selectedMessengerGuide();
           if (messenger) {
             messenger.facts = data;
@@ -1608,11 +1624,14 @@
       };
       const bookingSettings = document.createElement('section');
       host.replaceChildren(form, bookingSettings);
+      if (data?.profileApprovedAt) factsStatus('Approved', 'ready');
+      else factsStatus('Needs review', 'pending');
       void loadMessengerAutoBookingSettings(bookingSettings, locationId, current);
     } catch {
       if (!current()) return;
       clinicFactsRequest = undefined;
       empty(host,'Approved clinic facts are unavailable right now.');
+      factsStatus('Couldn’t check', 'pending');
     }
   }
 
@@ -1664,6 +1683,12 @@
     const note = host.querySelector('[role="status"]');
     const list = host.querySelector('ul');
     const chooseEden = host.querySelector('[data-choose-eden]');
+    const overviewAction = channelButton('Manage automatic booking', () =>
+      focusProfileControl(chooseEden.hidden ? host.querySelector('h2') : chooseEden), true);
+    host.querySelector('h2').tabIndex = -1;
+    const overviewStatus = document.createElement('span');
+    const overviewRow = profileSetupRow('Automatic booking for Messenger', overviewStatus, overviewAction);
+    byId('clinic-profile-booking').replaceChildren(overviewRow);
     const cancelEditing = form.querySelector('[data-clear]');
     let writing = false;
     let settings = initial;
@@ -1683,6 +1708,10 @@
     };
 
     const render = () => {
+      const active = settings.edenCalendar ? settings.rules.length : 0;
+      overviewStatus.textContent = active ? `${active} service${active === 1 ? '' : 's'} enabled`
+        : settings.edenCalendar ? 'Off' : 'Calendar setup needed';
+      overviewStatus.dataset.setupState = active ? 'ready' : settings.edenCalendar ? 'off' : 'pending';
       form.hidden = !settings.edenCalendar;
       chooseEden.hidden = settings.edenCalendar || !settings.canSelectEden;
       chooseEden.disabled = writing;
@@ -1769,48 +1798,63 @@
     });
   }
 
+  function profileSetupRow(label, status, action) {
+    const row = document.createElement('div');
+    row.className = 'clinic-profile-row';
+    const title = document.createElement('h3');
+    title.textContent = label;
+    status.className = 'clinic-profile-status';
+    row.append(title, status, action);
+    return row;
+  }
+
   function renderClinicProfile() {
     const locationId = byId('clinic-location').value;
     const location = state.locations.find(row=>row.id===locationId);
     if (!location || !canManageClinic) return;
     byId('clinic-profile-location').textContent = location.name;
+    const facts = byId('clinic-approved-facts');
+    const factsStatus = document.createElement('span');
+    factsStatus.id = 'clinic-profile-facts-status';
+    factsStatus.textContent = facts.dataset.statusLabel || 'Checking…';
+    factsStatus.dataset.setupState = facts.dataset.setupState || 'pending';
+    const factsAction = channelButton('Edit Messenger facts', () => {
+      const field = facts.querySelector('textarea');
+      if (field) focusProfileControl(field);
+      else {
+        facts.scrollIntoView({block:'start'});
+        void loadApprovedClinicFacts();
+      }
+    }, true);
+    factsAction.id = 'clinic-profile-facebook_messenger';
+
     const rows = channelSteps.map(({channel, link, badge}) => {
-      const row = document.createElement('section');
-      row.className = 'clinic-profile-row';
-      const title = document.createElement('h2');
-      title.textContent = setupChannelLabels[channel];
-      const stateLabel = document.createElement('p');
-      stateLabel.textContent = [badge.textContent,badge.title].filter(Boolean).join(' · ');
-      const action = document.createElement('button');
-      action.type = 'button';
-      action.className = 'clinic-secondary';
-      action.id = 'clinic-profile-' + channel;
-      action.textContent = {
-        website_chat:'Edit AI receptionist', facebook_messenger:'Edit Messenger facts', ai_phone:'Open AI Phone setup'
-      }[channel];
-      action.onclick = () => {
+      const status = document.createElement('span');
+      status.textContent = badge.textContent;
+      status.title = badge.title;
+      status.dataset.setupState = link.dataset.connected === 'true' ? 'ready'
+        : link.dataset.connectionStatus === 'unconfigured' ? 'off' : 'pending';
+      const action = channelButton({
+        website_chat:'Edit AI receptionist', facebook_messenger:'Open Messenger setup', ai_phone:'Open AI Phone setup'
+      }[channel], button => {
         if (channel==='website_chat') {
-          void openWebsiteSetup(action, (message, kind = 'info') => {
-            const status = byId('clinic-profile-editor-status');
-            status.textContent = message;
-            status.dataset.kind = kind;
+          void openWebsiteSetup(button, (message, kind = 'info') => {
+            const feedback = byId('clinic-profile-editor-status');
+            feedback.textContent = message;
+            feedback.dataset.kind = kind;
           });
-        } else if (channel==='facebook_messenger') {
-          const field = byId('clinic-approved-facts').querySelector('textarea');
-          if (field) focusProfileControl(field);
-          else {
-            byId('clinic-approved-facts').scrollIntoView({block:'start'});
-            void loadApprovedClinicFacts();
-          }
         } else {
           switchWorkspaceView('setup',true);
           link.click();
         }
-      };
-      row.append(title,stateLabel,action);
-      return row;
+      }, true);
+      action.id = 'clinic-profile-' + (channel === 'facebook_messenger' ? 'messenger-setup' : channel);
+      return profileSetupRow(setupChannelLabels[channel], status, action);
     });
-    byId('clinic-profile-channels').replaceChildren(...rows);
+    const list = byId('clinic-profile-channels');
+    const focused = list.contains(document.activeElement) && document.activeElement.id;
+    list.replaceChildren(profileSetupRow('Approved clinic facts', factsStatus, factsAction), ...rows);
+    if (focused) byId(focused)?.focus({preventScroll:true});
   }
 
   function renderOverviewConnections() {
