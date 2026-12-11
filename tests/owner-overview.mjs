@@ -135,9 +135,9 @@ for (const role of roles) {
           }
           return {data:approvedFacts};
         }
-        if (name==='workspace_messenger_auto_booking') {
+        if (['workspace_messenger_auto_booking','save_messenger_auto_booking_windows'].includes(name)) {
           if (args.p_service) bookingWrite = args;
-          return {data:{enrolled:args.p_location===cebu,edenCalendar:true,rules:bookingRules}};
+          return {data:{enrolled:args.p_location===cebu,edenCalendar:true,multipleWindows:true,rules:bookingRules}};
         }
         if (name==='eden_save_reply_feedback') return {data:null};
         if (name==='eden_support_notifications') return {data:args.p_location===cebu && supportPending ?
@@ -306,11 +306,11 @@ for (const role of roles) {
     assert.equal(doc.activeElement.dataset.eventKey,'morning-callback');
     profileNav.click();
     assert.equal(doc.querySelector('#clinic-profile-view').hidden,false);
-    assert.match(doc.querySelector('#clinic-profile-location').textContent,/Cebu/);
+    assert.match(doc.querySelector('#clinic-profile-location').textContent,/Eden fixture · Cebu/);
     assert.equal(new URL(profileNav.href).searchParams.get('location'),cebu);
     await until(()=>Boolean(doc.querySelector('.clinic-approved-facts-form')));
     const approvedForm = doc.querySelector('.clinic-approved-facts-form');
-    assert.match(approvedForm.textContent,/I approve these clinic facts for patient-facing use/);
+    assert.match(approvedForm.textContent,/I approve these facts for patient-facing use/);
     const editor = doc.querySelector('#clinic-profile-website_chat');
     assert.equal(editor.textContent,'Open receptionist setup');
     editor.click();
@@ -331,7 +331,7 @@ for (const role of roles) {
     const bookingService = booking.elements.service;
     const options = () => Array.from(bookingService.options, option=>option.value);
     assert.deepEqual(options(),['']);
-    const legacy = [...doc.querySelectorAll('.clinic-auto-booking button')].find(button=>button.textContent==='Edit legacy exam');
+    const legacy = [...doc.querySelectorAll('.clinic-auto-booking button')].find(button=>button.textContent==='Edit Legacy exam');
     legacy.click();
     assert.equal(bookingService.value,'legacy exam');
     assert.equal(bookingService.disabled,true);
@@ -358,10 +358,26 @@ for (const role of roles) {
     booking.elements.opens.value = '10:00';
     booking.elements.closes.value = '16:00';
     booking.querySelector('[name="weekdays"][value="1"]').checked = true;
+    booking.querySelector('[data-add-window]').click();
+    const [weekday, weekend] = booking.querySelectorAll('.clinic-booking-window');
+    weekday.querySelector('[name=opens]').value = '10:00';
+    weekday.querySelector('[name=closes]').value = '18:00';
+    weekend.querySelector('[name=opens]').value = '12:00';
+    weekend.querySelector('[name=closes]').value = '15:00';
+    weekend.querySelector('[name=weekdays][value="1"]').checked = true;
+    booking.dispatchEvent(new win.Event('submit',{cancelable:true}));
+    assert.equal(bookingWrite,undefined);
+    weekend.querySelector('[name=weekdays][value="1"]').checked = false;
+    weekend.querySelector('[name=weekdays][value="6"]').checked = true;
     booking.dispatchEvent(new win.Event('submit',{cancelable:true}));
     await until(()=>doc.querySelector('.clinic-auto-booking > [role=status]').textContent==='Automatic booking settings saved.');
     assert.equal(bookingWrite.p_service,'cleaning');
     assert.equal(bookingWrite.p_notice,30);
+    assert.equal(JSON.stringify(bookingWrite.p_windows),JSON.stringify([
+      {days:[1],opens:'10:00',closes:'18:00'},{days:[6],opens:'12:00',closes:'15:00'}
+    ]));
+    assert.equal(doc.querySelector('[data-facts-status]').dataset.kind,'success');
+    assert.equal(doc.querySelector('.clinic-auto-booking > [role=status]').dataset.kind,'success');
     assert.match((await askEden('Why was this visit counted in the settlement?')).textContent,/View counted visits/);
     doc.querySelector('#clinic-open-settings').click();
     assert.equal(doc.querySelector('#clinic-settings-view').hidden,false);

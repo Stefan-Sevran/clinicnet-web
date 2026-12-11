@@ -1561,8 +1561,9 @@
       if (error) throw error;
       const form = document.createElement('form');
       form.className = 'clinic-form clinic-approved-facts-form';
-      form.innerHTML = `<h2>Clinic facts</h2>
+      form.innerHTML = `<div class="clinic-setup-title"><h2>Clinic facts</h2><small>Messenger</small></div>
         <label>Services<textarea name="services" required maxlength="900"></textarea></label>
+        <p class="clinic-facts-hint">Use one service per line with the name first, then the price or notes. Keep patient details out.</p>
         <details class="clinic-add-service">
           <summary>Add a service</summary>
           <div class="clinic-service-fields">
@@ -1575,13 +1576,11 @@
         <label>Opening hours<textarea name="hours" required maxlength="900"></textarea></label>
         <label>Address<textarea name="address" required maxlength="900"></textarea></label>
         <label>Booking instructions<textarea name="bookingRules" required maxlength="900"></textarea></label>
-        <p>Use information your clinic has approved for patients. Leave out patient details.</p>
-        <label class="clinic-facts-confirm"><input name="approved" type="checkbox" required> I approve these clinic facts for patient-facing use.</label>
+        <label class="clinic-facts-confirm"><input name="approved" type="checkbox" required> I approve these facts for patient-facing use.</label>
         <div class="clinic-facts-save">
           <button type="submit">Save clinic facts</button>
-          <small>Used by Messenger</small>
-        </div>
-        <p role="status" data-facts-status></p>`;
+          <p class="clinic-save-status" role="status" data-facts-status></p>
+        </div>`;
       const services = form.elements.services;
       const serviceName = form.querySelector('[data-service-name]');
       const serviceDetails = form.querySelector('[data-service-details]');
@@ -1620,7 +1619,6 @@
       let approved = data;
       for (const area of form.querySelectorAll('textarea')) area.value = data?.[area.name] || '';
       const note = form.querySelector('[data-facts-status]');
-      if (data?.profileApprovedAt) note.textContent = 'Approved '+new Date(data.profileApprovedAt).toLocaleDateString()+'.';
       form.onsubmit = async event => {
         event.preventDefault();
         if (!current() || !form.reportValidity()) return;
@@ -1632,6 +1630,7 @@
           serviceName.focus();
           return;
         }
+        delete note.dataset.kind;
         const facts = Object.fromEntries([...form.querySelectorAll('textarea')].map(area=>[area.name,area.value.trim()]));
         if (Object.values(facts).some(value=>!value)) {
           note.textContent = 'Enter all four clinic facts.';
@@ -1680,7 +1679,8 @@
             renderMessengerGuide({resetFacts:true});
           }
           approval.checked = false;
-          note.textContent = 'Approved facts saved for this location.';
+          note.dataset.kind = 'success';
+          note.textContent = 'Clinic facts saved.';
         } catch (error) {
           if (current()) note.textContent = isTemporaryWorkspaceError(error)
             ? 'Couldn’t confirm the save. Your edits are still here. Try again.'
@@ -1702,10 +1702,15 @@
   }
 
 
+  function clinicSetupInfo(id, label) {
+    return `<button type="button" class="clinic-info-button" popovertarget="${id}" aria-label="${label}">i</button>`;
+  }
+
   async function loadMessengerAutoBookingSettings(host, locationId, current, savedFacts) {
-    const rpc = settings => timedRead(state.client.rpc('workspace_messenger_auto_booking', {
-      p_location: locationId, ...settings
-    }));
+    const rpc = settings => timedRead(state.client.rpc(
+      settings.p_windows ? 'save_messenger_auto_booking_windows' : 'workspace_messenger_auto_booking',
+      { p_location: locationId, ...settings }
+    ));
     let initial;
     try {
       const { data, error } = await rpc({});
@@ -1718,34 +1723,32 @@
     const week = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     host.className = 'clinic-booking-settings clinic-auto-booking';
     host.setAttribute('aria-labelledby', 'clinic-auto-booking-title');
-    host.innerHTML = `<h2 id="clinic-auto-booking-title">Automatic booking</h2>
+    host.innerHTML = `<div class="clinic-setup-title">
+        <h2 id="clinic-auto-booking-title">Automatic booking</h2>
+        ${clinicSetupInfo('clinic-booking-explanation', 'How automatic booking works')}
+      </div>
       <p>Choose which services Eden can book automatically. Your team doesn’t need to confirm these appointments.</p>
       <p class="clinic-booking-scope">Available on Messenger for clinics in the beta.</p>
-      <details class="clinic-setup-help">
-        <summary><span class="clinic-info-icon" aria-hidden="true">i</span> How automatic booking works</summary>
-        <div>
-          <p><strong>With Eden Calendar.</strong> Eden checks the time the patient agrees to and confirms it if it’s free. If the first choice is taken, Eden can check an agreed backup time. If neither is free, the clinic reviews the request.</p>
-          <p><strong>Without a supported booking calendar.</strong> Eden can collect a preferred time and, when available, a backup. The clinic confirms the appointment after checking availability.</p>
-        </div>
-      </details>
+      <div id="clinic-booking-explanation" class="clinic-info-popover" popover>
+        <p><strong>With Eden Calendar.</strong> Eden checks the agreed time and confirms it if it’s free. If it’s taken, Eden checks an agreed backup. If neither is free, the clinic reviews the request.</p>
+        <p><strong>Without a supported booking calendar.</strong> Eden collects a preferred time and can collect a backup. The clinic checks availability and confirms the appointment.</p>
+      </div>
       <button type="button" class="clinic-secondary" data-choose-eden hidden>Use Eden Calendar</button>
       <ul class="clinic-auto-booking-rules" aria-label="Services with automatic booking"></ul>
       <form class="clinic-form">
         <label>Service <select name="service" aria-describedby="clinic-booking-service-help" required></select></label>
         <p id="clinic-booking-service-help">Choose a saved service from Clinic facts.</p>
-        <fieldset class="clinic-booking-days"><legend>Days patients can book</legend>
-          ${week.map((day, index) => `<label><input type="checkbox" name="weekdays" value="${index}">${day}</label>`).join('')}
-        </fieldset>
-        <div class="clinic-booking-fields">
-          <label>From <input name="opens" type="time" required></label>
-          <label>Until <input name="closes" type="time" required></label>
+        <div data-booking-windows></div>
+        <button type="button" class="clinic-secondary" data-add-window hidden>Add hours for other days</button>
+        <div class="clinic-booking-fields clinic-booking-appointment-fields">
           <label>Appointment length (min) <input name="duration" type="number" min="5" max="180" required></label>
-          <div>
-            <label>Advance notice (min) <input name="notice" type="number" min="0" max="1440" required></label>
-            <details class="clinic-setup-help">
-              <summary><span class="clinic-info-icon" aria-hidden="true">i</span> What’s this?</summary>
-              <p>Minimum time between booking and the appointment. With 60 minutes’ notice, a patient booking at 2 pm can choose times after 3 pm.</p>
-            </details>
+          <div class="clinic-notice-field">
+            <div class="clinic-setup-title">
+              <label for="clinic-booking-notice">Advance notice (min)</label>
+              ${clinicSetupInfo('clinic-booking-notice-help', 'What advance notice means')}
+            </div>
+            <div id="clinic-booking-notice-help" class="clinic-info-popover" popover><p>Minimum time between booking and the appointment. With 60 minutes’ notice, a patient booking at 2 pm can choose times after 3 pm.</p></div>
+            <input id="clinic-booking-notice" name="notice" type="number" min="0" max="1440" required>
           </div>
         </div>
         <div class="clinic-auto-booking-actions">
@@ -1753,13 +1756,14 @@
           <button type="button" class="clinic-secondary" data-clear hidden>Cancel editing</button>
         </div>
       </form>
-      <p role="status"></p>`;
+      <p class="clinic-save-status" role="status"></p>`;
 
     const form = host.querySelector('form');
-    const fields = Object.fromEntries(['service', 'opens', 'closes', 'duration', 'notice'].map(name => [
+    const fields = Object.fromEntries(['service', 'duration', 'notice'].map(name => [
       name, form.elements.namedItem(name)
     ]));
-    const dayBoxes = [...form.querySelectorAll('[name="weekdays"]')];
+    const windowList = form.querySelector('[data-booking-windows]');
+    const addWindow = form.querySelector('[data-add-window]');
     const save = form.querySelector('[type="submit"]');
     const note = host.querySelector('[role="status"]');
     const list = host.querySelector('ul');
@@ -1779,12 +1783,13 @@
       const facts = savedFacts();
       return clinicServiceOptions(facts?.profileApprovedAt ? facts.services : '');
     };
+    const serviceLabel = name => name.charAt(0).toUpperCase() + name.slice(1);
     const renderServiceChoices = () => {
       const services = optionsFromFacts();
       const previous = editing?.service || fields.service.value;
       fields.service.replaceChildren(new Option('Choose a service',''));
-      for (const [key, name] of services) fields.service.add(new Option(name,key));
-      if (editing && !services.has(editing.service)) fields.service.add(new Option(editing.service,editing.service));
+      for (const [key, name] of services) fields.service.add(new Option(serviceLabel(name),key));
+      if (editing && !services.has(editing.service)) fields.service.add(new Option(serviceLabel(editing.service),editing.service));
       fields.service.value = services.has(previous) || editing ? previous : '';
       serviceHelp.textContent = editing && !services.has(editing.service)
         ? 'This existing booking rule has no matching approved service. You can still edit or turn it off.'
@@ -1792,15 +1797,48 @@
         : 'Add a service in Clinic facts and save your changes to make it available here.';
     };
 
+    const ruleWindows = rule => rule?.booking_windows || (rule
+      ? [{days:rule.weekday_hours, opens:rule.opens_at, closes:rule.closes_at}] : [{}]);
+
+    function appendWindow({days = [], opens = '', closes = ''} = {}) {
+      const window = document.createElement('fieldset');
+      window.className = 'clinic-booking-window';
+      window.innerHTML = `<legend>Days patients can book</legend>
+        <div class="clinic-booking-days">
+          ${week.map((day, index) => `<label><input type="checkbox" name="weekdays" value="${index}">${day}</label>`).join('')}
+        </div>
+        <div class="clinic-booking-fields">
+          <label>From <input name="opens" type="time" required></label>
+          <label>Until <input name="closes" type="time" required></label>
+        </div>`;
+      for (const box of window.querySelectorAll('[name="weekdays"]')) box.checked = days.includes(Number(box.value));
+      window.querySelector('[name="opens"]').value = opens.slice(0,5);
+      window.querySelector('[name="closes"]').value = closes.slice(0,5);
+      if (windowList.children.length) {
+        const remove = channelButton('Remove these hours', () => {
+          window.remove();
+          addWindow.disabled = false;
+          addWindow.focus();
+        }, true);
+        window.append(remove);
+      }
+      windowList.append(window);
+      return window;
+    }
+
+    addWindow.onclick = () => {
+      appendWindow().querySelector('input').focus();
+      addWindow.disabled = windowList.children.length >= 7;
+    };
+
     const select = (rule = null) => {
       editing = rule;
       fields.service.value = '';
       renderServiceChoices();
-      fields.opens.value = rule?.opens_at?.slice(0, 5) || '';
-      fields.closes.value = rule?.closes_at?.slice(0, 5) || '';
+      windowList.replaceChildren();
+      ruleWindows(rule).forEach(window => appendWindow(window));
       fields.duration.value = rule?.duration_minutes ?? 30;
       fields.notice.value = rule?.minimum_notice_minutes ?? 30;
-      dayBoxes.forEach(box => { box.checked = Boolean(rule?.weekday_hours.includes(Number(box.value))); });
       save.textContent = rule ? 'Save booking settings' : 'Enable automatic booking';
       cancelEditing.hidden = !rule;
     };
@@ -1817,20 +1855,24 @@
         const item = document.createElement('li');
         const label = document.createElement('div');
         const service = document.createElement('strong');
-        const schedule = document.createElement('small');
-        service.textContent = rule.service;
-        schedule.textContent = `${rule.weekday_hours.map(day => week[day]).join(', ')} · ${rule.opens_at.slice(0, 5)}–${rule.closes_at.slice(0, 5)} · ${rule.duration_minutes} min`;
-        label.append(service, schedule);
+        const name = serviceLabel(rule.service);
+        service.textContent = name;
+        label.append(service);
+        for (const {days, opens, closes} of ruleWindows(rule)) {
+          const schedule = document.createElement('small');
+          schedule.textContent = `${days.map(day => week[day]).join(', ')} · ${opens.slice(0,5)}–${closes.slice(0,5)} · ${rule.duration_minutes} min`;
+          label.append(schedule);
+        }
         const editRule = document.createElement('button');
         editRule.type = 'button';
         editRule.className = 'clinic-secondary';
-        editRule.textContent = 'Edit ' + rule.service;
+        editRule.textContent = 'Edit ' + name;
         editRule.disabled = writing || !settings.edenCalendar;
-        editRule.onclick = () => { select(rule); render(); fields.opens.focus(); };
+        editRule.onclick = () => { select(rule); render(); windowList.querySelector('input[type=time]').focus(); };
         const disable = document.createElement('button');
         disable.type = 'button';
         disable.className = 'clinic-secondary';
-        disable.textContent = 'Turn off for ' + rule.service;
+        disable.textContent = 'Turn off for ' + name;
         disable.disabled = writing;
         disable.onclick = () => void update({ p_service: rule.service, p_enabled: false });
         const actions = document.createElement('div');
@@ -1840,6 +1882,8 @@
         return item;
       }));
       for (const input of form.querySelectorAll('input, button')) input.disabled = writing;
+      addWindow.hidden = !settings.multipleWindows;
+      addWindow.disabled = writing || windowList.children.length >= 7;
       fields.service.disabled = writing || Boolean(editing);
       save.disabled = writing || (!editing && !optionsFromFacts().size);
     };
@@ -1853,6 +1897,7 @@
       if (writing || !current()) return;
       writing = true;
       render();
+      delete note.dataset.kind;
       note.textContent = 'Saving booking settings…';
       try {
         const { data, error } = await rpc(changes);
@@ -1860,9 +1905,10 @@
         if (error || !data?.enrolled) throw error || Error('Booking beta is unavailable');
         settings = data;
         select();
+        note.dataset.kind = 'success';
         note.textContent = changes.p_select_eden
           ? 'Eden Calendar is selected. Choose the services you want Eden to book.'
-          : changes.p_enabled
+          : changes.p_enabled || changes.p_windows
           ? 'Automatic booking settings saved.'
           : 'Automatic booking turned off for this service.';
       } catch {
@@ -1877,17 +1923,28 @@
     form.onsubmit = event => {
       event.preventDefault();
       if (!form.reportValidity() || !settings.edenCalendar) return;
-      const days = dayBoxes.filter(box => box.checked).map(box => Number(box.value));
+      delete note.dataset.kind;
       const service = editing?.service || (optionsFromFacts().has(fields.service.value) ? fields.service.value : '');
       const minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
       const duration = Number(fields.duration.value);
-      if (!service || !days.length || minutes(fields.closes.value) - minutes(fields.opens.value) < duration) {
-        note.textContent = 'Enter a service, choose at least one day, and set hours that fit the appointment duration.';
+      const windows = [...windowList.children].map(window => ({
+        days:[...window.querySelectorAll('[name="weekdays"]:checked')].map(box => Number(box.value)),
+        opens:window.querySelector('[name="opens"]').value,
+        closes:window.querySelector('[name="closes"]').value
+      }));
+      const days = windows.flatMap(window => window.days);
+      if (!service || windows.some(window => !window.days.length || minutes(window.closes) - minutes(window.opens) < duration)) {
+        note.textContent = 'Choose a service, days and hours that fit the appointment.';
         return;
       }
-      void update({ p_service: service, p_enabled: true, p_weekdays: days,
-        p_opens: fields.opens.value, p_closes: fields.closes.value,
-        p_duration: duration, p_notice: Number(fields.notice.value) });
+      if (days.length !== new Set(days).size) {
+        note.textContent = 'Choose each day in only one set of hours.';
+        return;
+      }
+      const settingsToSave = {p_service:service, p_duration:duration, p_notice:Number(fields.notice.value)};
+      const [first] = windows;
+      void update(settings.multipleWindows ? {...settingsToSave, p_windows:windows}
+        : {...settingsToSave, p_enabled:true, p_weekdays:first.days, p_opens:first.opens, p_closes:first.closes});
     };
     select();
     render();
@@ -1917,7 +1974,9 @@
     const locationId = byId('clinic-location').value;
     const location = state.locations.find(row=>row.id===locationId);
     if (!location || !canManageClinic) return;
-    byId('clinic-profile-location').textContent = location.name;
+    const clinicName = state.accounts.find(row => row.id === byId('clinic-account').value)?.name;
+    byId('clinic-profile-location').textContent = clinicName && state.locations.length > 1 && clinicName !== location.name
+      ? `${clinicName} · ${location.name}` : clinicName || location.name;
     const facts = byId('clinic-approved-facts');
     const factsStatus = document.createElement('span');
     factsStatus.id = 'clinic-profile-facts-status';
