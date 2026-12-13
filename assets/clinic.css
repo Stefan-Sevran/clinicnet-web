@@ -555,6 +555,26 @@ body[data-page="clinic"] .ecn-site-header::before {
   outline-offset: 2px;
 }
 
+.clinic-appointment-editor > .clinic-appointment-consent {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+  min-height: 44px;
+  color: #30294a;
+  cursor: pointer;
+}
+
+.clinic-appointment-editor .clinic-appointment-consent input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 1.0625rem;
+  height: 1.0625rem;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--clinic-work-violet, #5339c8);
+  outline-color: var(--clinic-work-violet, #5339c8);
+  cursor: pointer;
+}
+
 .clinic-appointment-editor > p { font-size: .875rem; }
 .clinic-appointment-editor #clinic-walkin-booking-time[hidden] { display: none; }
 #clinic-scheduled-booking-time:not([hidden]) { display: grid; gap: .65rem; }

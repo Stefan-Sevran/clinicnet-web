@@ -2778,40 +2778,31 @@
     panel.className = 'clinic-messenger-confirmation';
     panel.dataset.stateKey = stateKey;
     const service = event.details?.service;
-    const message = 'Your ' + (service ? service + ' appointment' : 'appointment') + ' is confirmed for ' + time +
-      (reference ? '. If you plan to attend, reply ATTEND ' + reference + '.' :
-        '. Please reply to let us know you got this.');
     const draft = document.createElement('textarea');
-    draft.setAttribute('aria-label', 'Messenger confirmation reply');
+    draft.setAttribute('aria-label', 'Messenger message');
     draft.readOnly = true;
     draft.rows = 3;
-    draft.value = message;
     draft.hidden = true;
 
     const actions = document.createElement('div');
     actions.className = 'clinic-appointment-actions';
     const feedback = document.createElement('small');
     feedback.setAttribute('role', 'status');
-    if (messengerLink) messengerLink.hidden = true;
+    if (messengerLink) {
+      messengerLink.textContent = messengerLink.textContent === 'Reply in Meta Inbox' ? 'Open Messenger conversation' : 'Open Meta Inbox';
+      actions.append(messengerLink);
+    }
 
     function copyMessage(label, body) {
       return channelButton(label, async button => {
         if (button.disabled) return;
         button.disabled = true;
         feedback.textContent = '';
-        let messengerTab;
         try {
-          const copying = navigator.clipboard.writeText(body);
-          if (href) {
-            messengerTab = window.open('about:blank', '_blank');
-            if (messengerTab) messengerTab.opener = null;
-          }
-          await copying;
+          await navigator.clipboard.writeText(body);
         } catch {
-          messengerTab?.close();
           draft.value = body;
           draft.hidden = false;
-          if (messengerLink) messengerLink.hidden = false;
           draft.focus();
           draft.select();
           feedback.textContent = 'Text selected. Press ⌘C or Ctrl+C to copy it.';
@@ -2820,18 +2811,12 @@
           button.disabled = false;
         }
         draft.hidden = true;
-        if (messengerTab?.closed) messengerTab = null;
-        if (messengerLink) messengerLink.hidden = Boolean(messengerTab);
-        feedback.textContent = messengerTab ? 'Paste and send in Messenger.' :
-          href ? 'Open Messenger, then paste and send.' : 'Reply copied to the clipboard.';
-        messengerTab?.location.replace(href);
+        feedback.textContent = 'Message copied to the clipboard.';
       }, true);
     }
-    actions.append(copyMessage(href ? 'Copy confirmation & open Messenger' : 'Copy confirmation', message));
     if (reminderDue) {
       const reminder = 'A quick reminder from your clinic. Your ' + (service ? service + ' appointment' : 'appointment') +
         ' is on ' + time + '.' +
-        (reference && !plansToAttend ? ' If you plan to attend, reply ATTEND ' + reference + '.' : '') +
         (timeUntil > 86400000 ? ' If you need a different time, reply here and the clinic can help.' :
           ' If you can’t make it, please contact the clinic as soon as possible.');
       actions.append(copyMessage('Copy reminder', reminder));
@@ -2841,7 +2826,6 @@
         'Thanks for visiting. How was your experience from 1 (poor) to 5 (excellent)? Reply RATE ' + reference +
         ' followed by your score. For example, RATE ' + reference + ' 4. You’re welcome to add a suggestion in a separate reply.'));
     }
-    if (messengerLink) actions.append(messengerLink);
     for (const text of [checkinStatus || (plansToAttend ? 'Plans to attend' : ''),
       privateFeedback ? 'Private feedback · ' + privateFeedback + '/5' : '']) {
       if (!text) continue;
@@ -3938,6 +3922,7 @@
     let acceptInquiry;
     if (action === 'booked' && event.kind === 'inquiry.followup_needed') {
       const label = document.createElement('label');
+      label.className = 'clinic-appointment-consent';
       acceptInquiry = document.createElement('input');
       acceptInquiry.type = 'checkbox';
       acceptInquiry.required = true;
