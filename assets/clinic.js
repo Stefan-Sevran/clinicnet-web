@@ -31,8 +31,11 @@
   const testReturn = /^[a-zA-Z0-9_-]{16}$/.test(testReturnId || '') ? {
     testId: testReturnId, accountId: query.get('account'), locationId: query.get('location')
   } : null;
-  let messengerReturn = query.get('state')?.startsWith('eden-messenger.') ? {
-    state: query.get('state'), code: query.get('code')
+  const messengerFragment = '#messenger-return&';
+  const messengerParams = location.origin === 'https://codex-harborlight-visit-foll.clinicnet-web.pages.dev' &&
+    location.hash.startsWith(messengerFragment) ? new URLSearchParams(location.hash.slice(messengerFragment.length)) : query;
+  let messengerReturn = messengerParams.get('state')?.startsWith('eden-messenger.') ? {
+    state: messengerParams.get('state'), code: messengerParams.get('code')
   } : null;
   let googleReturn = window.edenClinicPreview && query.get('state')?.startsWith('eden-google.') ? {
     state: query.get('state'), code: query.get('code')
