@@ -672,7 +672,7 @@
     else if (opened) instruction = 'After you paste and send the test message, check for Eden’s reply here.';
     else if (canSend) instruction = 'Open Messenger, paste the copied test message, and press Send. Then return here.';
     else if (ready) instruction = expired ? 'This test message expired. Create a new one to continue.' :
-      selfService ? 'Send a private test request to check Eden’s reply.' :
+      selfService ? 'Send a private test booking to check Eden’s reply.' :
         'Send a private message to check that Eden replies and brings the inquiry here.';
     if (help.textContent !== instruction) help.textContent = instruction;
     byId('clinic-messenger-test-instructions').hidden = !canSend;
