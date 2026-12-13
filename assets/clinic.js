@@ -9,6 +9,25 @@
   const ownerSetupLifetime = 30 * 60 * 1000;
   const workspaceId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
   const query = new URLSearchParams(location.search);
+  const returnedMessengerState = query.get('state');
+  if (location.origin === 'https://codex-ask-eden-preview.clinicnet-web.pages.dev' &&
+      /^eden-messenger\.\d{13}\.[\w-]{24}\.[\w-]{43}$/.test(returnedMessengerState || '')) {
+    const pending = sessionStorage.getItem(messengerStorageKey);
+    let pendingState = pending;
+    if (pending?.startsWith('{')) {
+      try { pendingState = JSON.parse(pending)?.state; } catch { pendingState = null; }
+    }
+    if (pendingState !== returnedMessengerState) {
+      const target = new URL('https://codex-harborlight-visit-foll.clinicnet-web.pages.dev/clinic/');
+      const payload = new URLSearchParams({ state: returnedMessengerState });
+      const code = query.get('code');
+      if (code) payload.set('code', code);
+      // Keep the one-time code out of the receiving site's request URL.
+      target.hash = 'messenger-return&' + payload.toString();
+      location.replace(target.href);
+      return;
+    }
+  }
   const channels = new Set(['website_chat', 'facebook_messenger', 'ai_phone']);
   const invitationKey = 'eden-workspace-invite';
   const invitationMatch = /^#clinic-invite=([a-f0-9]{64})$/.exec(location.hash);
