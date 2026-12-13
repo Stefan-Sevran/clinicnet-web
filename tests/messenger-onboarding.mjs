@@ -19,6 +19,21 @@ test('Messenger onboarding resumes at the first step the clinic has yet to compl
   assert.equal(stage({ facts, webhookVerified: true, testPassed: true, selfServiceStatus: 'connected' }), 0);
 });
 
+test('a new location starts Messenger setup and a selected Page resumes it', () => {
+  const setup = { accountId: 'a', locationId: 'l', selfService: true, facts: null };
+  const context = vm.createContext({
+    messengerSetups: [setup], messengerOnboardingStep: stage, canManageClinic: true,
+    byId: id => ({ value: id === 'clinic-account' ? 'a' : 'l' })
+  });
+  const action = vm.runInContext(extract('channelPresentation', 'openInboxFilter') +
+    extract('connectClinicAction', 'renderConnectClinic') +
+    "\n() => connectClinicAction('facebook_messenger', channelPresentation('facebook_messenger').stage)[0]", context);
+  assert.equal(action(), 'Set up');
+  setup.pageUrl = 'https://www.facebook.com/12345';
+  assert.equal(action(), 'Continue setup');
+  assert.doesNotMatch(html.match(/<section id="clinic-create"[\s\S]*?<\/section>/)?.[0] || '', /clinic-step/);
+});
+
 test('Messenger tests stay in setup and the launch control stays separate', () => {
   for (const id of ['clinic-messenger-facts-save', 'clinic-messenger-launch-step', 'clinic-messenger-test-result', 'clinic-messenger-activate']) {
     assert.equal(html.split('id="' + id + '"').length, 2);

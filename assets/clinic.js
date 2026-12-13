@@ -2518,7 +2518,8 @@
       return { messengerSetup, guided, stage: 'connected', label: 'Patient replies on' };
     }
     if (nextMessengerStep) return {
-      messengerSetup, guided, stage: 'messenger_setup',
+      messengerSetup, guided,
+      stage: nextMessengerStep === 1 && !connection && !messengerSetup.pageUrl ? 'unconfigured' : 'messenger_setup',
       label: ['','Connect your Page','Clinic details needed','Ready to test','Test passed'][nextMessengerStep]
     };
     const needsFacts = guided && !messengerSetup.selfService && ['connected','verifying'].includes(connection?.status) &&
