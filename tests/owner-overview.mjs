@@ -137,11 +137,21 @@ for (const role of roles) {
         }
         if (['workspace_messenger_auto_booking','save_messenger_auto_booking_windows'].includes(name)) {
           if (args.p_service) bookingWrite = args;
+          if (name==='save_messenger_auto_booking_windows') {
+            bookingRules.push({service:args.p_service,booking_windows:args.p_windows,
+              duration_minutes:args.p_duration,minimum_notice_minutes:args.p_notice});
+          }
           if (args.p_enabled === false) {
             const i = bookingRules.findIndex(rule=>rule.service===args.p_service);
             if (i >= 0) bookingRules.splice(i,1);
           }
           return {data:{enrolled:args.p_location===cebu,edenCalendar:true,multipleWindows:true,rules:bookingRules}};
+        }
+        if (name==='check_workspace_messenger_auto_booking') {
+          assert.equal(args.p_location, cebu);
+          assert.equal(args.p_service, bookingWrite?.p_service);
+          assert.equal(args.p_staff_service, 'consultation');
+          return {data:{status:'ready'}};
         }
         if (name==='eden_save_reply_feedback') return {data:null};
         if (name==='eden_support_notifications') return {data:args.p_location===cebu && supportPending ?
@@ -389,13 +399,14 @@ for (const role of roles) {
     weekend.querySelector('[name=weekdays][value="1"]').checked = false;
     weekend.querySelector('[name=weekdays][value="6"]').checked = true;
     booking.dispatchEvent(new win.Event('submit',{cancelable:true}));
-    await until(()=>doc.querySelector('.clinic-auto-booking form + [role=status]').textContent==='Automatic booking settings saved.');
+    await until(()=>doc.querySelector('.clinic-auto-booking form + [role=status]').textContent==='Dental cleaning is ready for automatic booking.');
     assert.equal(bookingWrite.p_service,'cleaning');
     assert.equal(bookingWrite.p_notice,30);
     assert.equal(JSON.stringify(bookingWrite.p_windows),JSON.stringify([
       {days:[1],opens:'10:00',closes:'18:00'},{days:[6],opens:'12:00',closes:'15:00'}
     ]));
-    assert.equal(doc.querySelector('[data-facts-status]').dataset.kind,'success');
+    assert.match(doc.querySelector('[data-facts-status]').textContent,/Review repeated service names: Teeth whitening\./);
+    assert.match(doc.querySelector('[data-facts-status]').textContent,/Restore these services in Clinic facts or turn off their automatic booking: Legacy exam\./);
     assert.equal(doc.querySelector('.clinic-auto-booking form + [role=status]').dataset.kind,'success');
     const turnOff = [...doc.querySelectorAll('.clinic-auto-booking-rules button')]
       .find(button=>button.textContent==='Turn off for Legacy exam');
@@ -403,7 +414,8 @@ for (const role of roles) {
     const listStatus = doc.querySelector('[data-booking-list-status]');
     await until(()=>listStatus.textContent==='Automatic booking turned off for Legacy exam.');
     assert.equal(doc.querySelector('.clinic-auto-booking form + [role=status]').textContent,'');
-    assert.equal(doc.querySelector('.clinic-auto-booking-rules').textContent,'');
+    assert.match(doc.querySelector('.clinic-auto-booking-rules').textContent,/Turn off for Cleaning/);
+    assert.doesNotMatch(doc.querySelector('.clinic-auto-booking-rules').textContent,/Legacy exam/);
     assert.match((await askEden('Why was this visit counted in the settlement?')).textContent,/View counted visits/);
     doc.querySelector('#clinic-open-settings').click();
     assert.equal(doc.querySelector('#clinic-settings-view').hidden,false);

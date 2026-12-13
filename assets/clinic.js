@@ -1531,7 +1531,7 @@
     String.raw`^(.+?)\s+${clinicPriceQualifier}\s+(?=${clinicPriceStart})`, 'i'
   );
 
-  function clinicServiceOptions(services = '') {
+  function clinicServiceOptions(services = '', duplicates) {
     const options = new Map();
     for (const line of services.split(/\r?\n/)) {
       const text = line.trim();
@@ -1545,6 +1545,7 @@
       if (!candidate || candidate.length > 100 || /[<>]/.test(candidate)) continue;
       const key = clinicServiceKey(candidate);
       if (!options.has(key)) options.set(key, candidate);
+      else duplicates?.add(options.get(key));
     }
     return options;
   }
@@ -1687,7 +1688,12 @@
           }
           approved = data;
           factsStatus('Approved', 'ready');
-          bookingSettings.dispatchEvent(new Event('clinic-facts-saved'));
+          const duplicates = new Set();
+          const savedServices = clinicServiceOptions(approved.services, duplicates);
+          const missingServices = [];
+          bookingSettings.dispatchEvent(new CustomEvent('clinic-facts-saved', {
+            detail: {savedServices, missingServices}
+          }));
           const messenger = selectedMessengerGuide();
           if (messenger) {
             messenger.facts = data;
@@ -1695,8 +1701,13 @@
             renderMessengerGuide({resetFacts:true});
           }
           approval.checked = false;
-          note.dataset.kind = 'success';
-          note.textContent = 'Clinic facts saved.';
+          const warnings = [];
+          if (duplicates.size) warnings.push(`Review repeated service names: ${[...duplicates].join(', ')}.`);
+          if (missingServices.length) warnings.push(
+            `Restore these services in Clinic facts or turn off their automatic booking: ${missingServices.join(', ')}.`
+          );
+          if (!warnings.length) note.dataset.kind = 'success';
+          note.textContent = ['Clinic facts saved.', ...warnings].join(' ');
         } catch (error) {
           if (current()) note.textContent = isTemporaryWorkspaceError(error)
             ? 'Couldn’t confirm the save. Your edits are still here. Try again.'
@@ -1906,10 +1917,53 @@
       save.disabled = writing || (!editing && !optionsFromFacts().size);
     };
 
-    host.addEventListener('clinic-facts-saved', () => {
+    host.addEventListener('clinic-facts-saved', ({detail}) => {
+      for (const rule of settings.rules || []) {
+        if (!detail.savedServices.has(clinicServiceKey(rule.service))) {
+          detail.missingServices.push(serviceLabel(rule.service));
+        }
+      }
       renderServiceChoices();
       render();
     });
+
+    const checkBookingSetup = async service => {
+      let status;
+      try {
+        const enabled = new Set(settings.rules.map(rule => clinicServiceKey(rule.service)));
+        const staffService = [...optionsFromFacts().keys()].find(key => !enabled.has(key));
+        const {data, error} = await timedRead(state.client.rpc('check_workspace_messenger_auto_booking', {
+          p_location: locationId, p_service: service, p_staff_service: staffService || null
+        }));
+        if (!error) status = data?.status;
+      } catch {
+        // The rule has already been saved. A failed check must not appear as a failed save.
+      }
+      if (!current()) return;
+      const name = serviceLabel(optionsFromFacts().get(service) || service);
+      switch (status) {
+        case 'ready':
+          note.dataset.kind = 'success';
+          note.textContent = `${name} is ready for automatic booking.`;
+          break;
+        case 'no_eligible_hours':
+          note.textContent = `Settings saved for ${name}. Check that the booking hours fit the appointment length and advance notice.`;
+          break;
+        case 'calendar_required':
+          note.textContent = `Settings saved for ${name}. Select Eden Calendar to finish the setup check.`;
+          break;
+        case 'timezone_required':
+          note.textContent = `Settings saved for ${name}. Set a valid time zone for this location before booking automatically.`;
+          break;
+        case 'rule_missing':
+        case 'not_enrolled':
+        case 'staff_rule_changed':
+          note.textContent = `Settings changed while checking ${name}. Reopen Clinic profile to see the latest settings.`;
+          break;
+        default:
+          note.textContent = `Settings saved for ${name}. Eden couldn’t verify the setup. Save the service again to retry.`;
+      }
+    };
 
     const update = async changes => {
       if (writing || !current()) return;
@@ -1929,11 +1983,14 @@
         if (error || !data?.enrolled) throw error || Error('Booking beta is unavailable');
         settings = data;
         if (!turningOff || editing?.service === changes.p_service) select();
-        result.dataset.kind = 'success';
-        result.textContent = turningOff ? `Automatic booking turned off for ${name}.`
-          : changes.p_select_eden
-          ? 'Eden Calendar is selected. Choose the services you want Eden to book.'
-          : 'Automatic booking settings saved.';
+        if (turningOff || changes.p_select_eden) {
+          result.dataset.kind = 'success';
+          result.textContent = turningOff ? `Automatic booking turned off for ${name}.`
+            : 'Eden Calendar is selected. Choose the services you want Eden to book.';
+        } else {
+          result.textContent = 'Settings saved. Checking automatic booking…';
+          await checkBookingSetup(changes.p_service);
+        }
       } catch {
         if (current()) result.textContent = turningOff
           ? `Couldn’t confirm that automatic booking was turned off for ${name}. Try again.`
