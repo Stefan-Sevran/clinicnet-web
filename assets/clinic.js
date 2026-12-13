@@ -3143,7 +3143,6 @@
 
   function renderDailyInbox(targetKey) {
     const {activity,attention,assigned,booked,setupTests} = inboxGroups(dailyEvents,state.followups,state.session?.user?.id);
-    const urgent = new Set(attention);
     byId('clinic-attention-count').textContent = String(attention.length);
     const missedCalls = attention.filter(event=>event.kind==='call.followup_needed').length;
     byId('clinic-home-attention').textContent = missedCalls===attention.length && missedCalls
@@ -3152,7 +3151,7 @@
       : 'No inquiries need attention';
     renderWorkspaceAlerts(activity, attention, booked);
     const views = {
-      all: [[...attention,...activity.filter(event=>!urgent.has(event))], 'No activity yet for this location.'],
+      all: [activity, 'No activity yet for this location.'],
       attention: [attention, 'No unclaimed inquiries need follow-up.'],
       assigned: [assigned, 'No inquiries are assigned to you.'],
       booked: [booked, 'No confirmed bookings in recent activity.'],
