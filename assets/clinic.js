@@ -2959,7 +2959,7 @@
         if (event.details?.service && (event.kind !== 'inquiry.followup_needed' || !topics.length)) {
           const service = document.createElement('p');
           service.className = 'clinic-inbox-subject';
-          service.textContent = event.details.service;
+          service.textContent = event.details.service.trim().replace(/^\p{L}/u, initial => initial.toUpperCase());
           row.append(service);
         }
         const serviceLabel = typeof event.details?.service === 'string' ? event.details.service.toLowerCase() : '';
