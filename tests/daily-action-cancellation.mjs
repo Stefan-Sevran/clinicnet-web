@@ -45,7 +45,8 @@ try {
     rpc:async(name,args)=>{
       if (name === 'save_clinic_calendar_appointment') {
         calendarWrites.push(args);
-        bookingState = {...bookingState, action:'handled', recorded_action:'cancelled', appointment_at:null};
+        bookingState = {...bookingState, action:'handled', recorded_action:'cancelled', appointment_at:null,
+          previous_appointment_at:initialBookingState.appointment_at, created_at:'2026-12-16T05:00:00Z'};
       }
       return {data:[]};
     },
@@ -67,7 +68,11 @@ try {
   const action = (key, label) => [...row(key).querySelectorAll('button')].find(button=>button.textContent===label);
   assert.equal(badge(cancellation.event_key).textContent, 'Needs cancellation');
   assert.equal(badge(cancellation.event_key).dataset.status, 'attention');
+  assert.equal(row(appointment.event_key), null);
+  action(cancellation.event_key, 'Open original booking').click();
   assert.equal(badge(appointment.event_key).dataset.status, 'confirmed');
+  win.document.querySelector('#clinic-daily [data-filter="all"]').click();
+  assert.equal(row(appointment.event_key), null);
   assert.equal(badge(confirmation.event_key).dataset.status, 'confirmation-needed');
   assert.equal(action(stale.event_key, 'Cancel booking'), undefined);
   assert.match(row(stale.event_key).textContent, /Review the time on the original booking/);
@@ -79,17 +84,25 @@ try {
   assert.equal(calendarWrites.length, 0);
   action(cancellation.event_key, 'Cancel booking').click();
   row(cancellation.event_key).querySelector('form').dispatchEvent(new win.Event('submit', {cancelable:true}));
-  await waitFor(()=>row(cancellation.event_key)?.textContent.includes('Reply to the patient in Messenger'));
+  await waitFor(()=>row(cancellation.event_key)?.textContent.includes('The time was released in Eden Calendar.'));
   assert.equal(calendarWrites.length, 1);
   assert.equal(calendarWrites[0].p_event_key, appointment.event_key);
   assert.equal(calendarWrites[0].p_action, 'cancelled');
   assert.equal(calendarWrites[0].p_prior_action_at, initialBookingState.created_at);
-  assert.equal(badge(appointment.event_key).textContent, 'Cancelled');
-  assert.equal(badge(cancellation.event_key).textContent, 'Needs staff reply');
-  assert.ok(row(cancellation.event_key).querySelector('.clinic-cancellation-note a'));
+  assert.equal(row(appointment.event_key), null);
+  assert.equal(row(stale.event_key), null);
+  assert.equal(badge(cancellation.event_key).textContent, 'Cancelled');
+  assert.equal(row(cancellation.event_key).querySelector('.clinic-cancellation-note a')?.textContent,
+    'Message patient in Messenger');
   assert.equal(action(cancellation.event_key, 'Cancel booking'), undefined);
+  assert.equal(action(cancellation.event_key, 'Mark handled'), undefined);
+  assert.ok(action(cancellation.event_key, 'Restore booking'));
   assert.equal(taskActions.length, 0);
-  console.log('PASS: A cancellation request cancels the linked slot and keeps the patient reply visible.');
+  win.document.querySelector('#clinic-daily [data-filter="attention"]').click();
+  assert.equal(row(cancellation.event_key), null);
+  assert.equal(row(appointment.event_key), null);
+  assert.ok(row(confirmation.event_key));
+  console.log('PASS: One card releases the slot, leaves messaging optional, and clears the cancellation from Needs attention.');
 } finally {
   dom.window.close();
 }

@@ -2967,7 +2967,24 @@
     row.append(line);
   }
 
-  function renderInboxEvents(events, fallback) {
+  function cancellationBookingKey(event) {
+    return event.channel === 'facebook_messenger' && event.details?.messengerRequestAction === 'cancel'
+      ? event.details.relatedRequestKey : null;
+  }
+
+  function cancellationFinished(event, followups) {
+    const booking = followups.get(cancellationBookingKey(event));
+    return booking?.recorded_action === 'cancelled' ||
+      (booking?.recorded_action === 'restored' && Date.parse(booking.created_at) >= Date.parse(event.occurred_at));
+  }
+
+  function matchesCancellationSlot(event, booking) {
+    const requested = requestedAppointmentValue(event.details.requestedTime);
+    return Boolean(requested && booking?.action === 'booked' &&
+      requested === clinicDateTimeValue(booking.appointment_at, clinicTimeZone(event.location_id)));
+  }
+
+  function renderInboxEvents(events, fallback, cancellationCards) {
     const container = byId('clinic-inbox');
     if (!events.length) return empty(container, fallback);
     const previousRows = new Map([...container.children].map(row => [row.dataset.eventKey,row]));
@@ -2991,15 +3008,18 @@
       const originalState = originalBooking && state.followups.get(originalKey);
       const cancellationRequest = messengerTask && event.details.messengerRequestAction === 'cancel';
       const linkedCancelled = cancellationRequest && originalState?.recorded_action === 'cancelled';
-      const linkedBooked = cancellationRequest && originalState?.action === 'booked' && !linkedCancelled;
-      const requestedSlot = cancellationRequest && requestedAppointmentValue(event.details.requestedTime);
-      const canCancelLinkedBooking = linkedBooked && requestedSlot &&
-        requestedSlot === clinicDateTimeValue(originalState.appointment_at, clinicTimeZone(event.location_id));
+      const finished = cancellationRequest && cancellationFinished(event, state.followups);
+      const linkedBooked = cancellationRequest && originalState?.action === 'booked' && !finished;
+      const canCancelLinkedBooking = linkedBooked && matchesCancellationSlot(event, originalState);
+      const combined = originalKey && cancellationCards.get(originalKey) === event.event_key;
+      if (combined) row.dataset.originalBookingKey = originalKey;
+      if (linkedCancelled) title.textContent = 'Messenger booking';
       const cancelled = latest?.recorded_action === 'cancelled';
       const ownClaim = latest?.action === 'claimed' && latest.actor_user_id === state.session?.user?.id;
       const assigneeName = clinicTeam.get(latest?.actor_user_id);
       const visit = clinicVisits.get(event.event_key);
-      const statusLabel = visit ? 'Visit completed' : setupSample ? 'Setup test' : cancelled ? 'Cancelled' : needsFollowup ? ({
+      const statusLabel = visit ? 'Visit completed' : setupSample ? 'Setup test' :
+        cancelled || linkedCancelled ? 'Cancelled' : finished ? 'Handled' : needsFollowup ? ({
         booked: 'Booked',
         claimed: ownClaim ? 'Assigned to you' : 'Assigned to ' + (assigneeName || 'teammate'),
         handled: 'Handled'
@@ -3118,10 +3138,13 @@
           const note = document.createElement('p');
           note.className = 'clinic-cancellation-note';
           if (linkedCancelled) {
-            note.textContent = latest?.action === 'handled'
-              ? 'Booking cancelled in Eden Calendar.'
-              : 'Booking cancelled. Reply to the patient in Messenger, then mark this request handled.';
-            if (messengerLink && latest?.action !== 'handled') note.append(' ', messengerLink);
+            note.textContent = 'The time was released in Eden Calendar.';
+            if (messengerLink) {
+              messengerLink.textContent = event.details.senderId ? 'Message patient in Messenger' : 'Open Meta Inbox';
+              note.append(' ', messengerLink);
+            }
+          } else if (finished) {
+            note.textContent = 'The clinic restored the booking.';
           } else if (canCancelLinkedBooking) {
             note.textContent = 'This appointment is still booked. Cancel the booking to free the slot in Eden Calendar.';
           } else if (linkedBooked) {
@@ -3131,12 +3154,12 @@
           }
           row.append(note);
         }
-        if (originalBooking) {
+        if (originalBooking && !(combined && linkedCancelled)) {
           const original = document.createElement('button');
           original.type = 'button';
           original.className = 'clinic-secondary';
           original.textContent = cancellationRequest ? 'Open original booking' : 'Open original request';
-          original.addEventListener('click', () => openBookedActivity(originalKey, false, 'all'));
+          original.addEventListener('click', () => openBookedActivity(originalKey, false, originalState?.action === 'booked' ? 'booked' : 'all'));
           const line = document.createElement('small');
           line.append(original);
           details.append(line);
@@ -3157,7 +3180,8 @@
             currency:()=>state.visitCurrency,timezone:clinicTimeZone(event.location_id),
             refresh:() => refreshActivity()});
         }
-        const actions = visit ? [] : cancelled ? [['restored', 'Restore booking']] :
+        const actions = linkedCancelled && combined ? [['restore-linked', 'Restore booking']] :
+          visit || finished ? [] : cancelled ? [['restored', 'Restore booking']] :
           latest?.action === 'booked' ? [['rescheduled', 'Change time'], ['cancelled', 'Cancel booking']] :
           latest?.action === 'claimed' ? (ownClaim ? [
             ...(messengerTask ? [] : [['booked', event.kind === 'booking.requested' ? 'Confirm booking' : 'Book from inquiry']]),
@@ -3172,7 +3196,7 @@
           else actions.push(['booked', label]);
         }
         const canAssign = !latest || ['claimed', 'reopened'].includes(latest.action);
-        if (canManageClinic && canAssign) {
+        if (!finished && canManageClinic && canAssign) {
           if (assignmentOptions(latest).length) {
             actions.push(['assign', latest?.action === 'claimed' ? 'Reassign' : 'Assign to teammate']);
           } else if (clinicTeamAvailable && isClinicOwner && clinicTeam.size === 1) {
@@ -3194,12 +3218,14 @@
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'clinic-followup-button';
-            const primary = index === 0 && !hasVisitControls;
+            const primary = index === 0 && !hasVisitControls && action !== 'restore-linked';
             if (!primary) button.classList.add('clinic-secondary');
             button.textContent = label;
             button.addEventListener('click', () => {
               if (action === 'cancel-linked') {
                 showAppointmentEditor(originalBooking, controls, button, 'cancelled', originalState, event.event_key);
+              } else if (action === 'restore-linked') {
+                showAppointmentEditor(originalBooking, controls, button, 'restored', originalState);
               } else if (['booked', 'rescheduled', 'cancelled', 'restored'].includes(action)) {
                 showAppointmentEditor(event, controls, button, action, latest);
               } else if (action === 'assign') showAssignmentEditor(event, latest, controls, button);
@@ -3236,15 +3262,28 @@
   });
 
   function inboxGroups(events, followups, userId) {
-    const activity = events.filter(event => !isMessengerSetupSample(event));
+    const eventsByKey = new Map(events.map(event => [event.event_key, event]));
+    const cancellationCards = new Map();
+    const duplicateRequests = new Set();
+    for (const event of events) {
+      const key = cancellationBookingKey(event);
+      const original = key && eventsByKey.get(key);
+      if (!original || original.account_id !== event.account_id || original.location_id !== event.location_id) continue;
+      const booking = followups.get(key);
+      if (booking?.recorded_action !== 'cancelled' &&
+          (cancellationFinished(event, followups) || !matchesCancellationSlot(event, booking))) continue;
+      if (cancellationCards.has(key)) duplicateRequests.add(event.event_key);
+      else cancellationCards.set(key, event.event_key);
+    }
+    const activity = events.filter(event => !isMessengerSetupSample(event) && !duplicateRequests.has(event.event_key));
     const attention = activity.filter(event => {
-      if (!event.event_key || !followupKinds.includes(event.kind)) return false;
+      if (!event.event_key || !followupKinds.includes(event.kind) || cancellationFinished(event, followups)) return false;
       const action = followups.get(event.event_key)?.action;
       return !action || action === 'reopened';
     });
     const assigned = activity.filter(event => {
       const latest = followups.get(event.event_key);
-      return latest?.action === 'claimed' && latest.actor_user_id === userId;
+      return latest?.action === 'claimed' && latest.actor_user_id === userId && !cancellationFinished(event, followups);
     });
     const booked = activity.filter(event => {
       const followup = followups.get(event.event_key);
@@ -3252,11 +3291,11 @@
         (followup?.action === 'booked' || bookingStatus(event) === 'Confirmed');
     });
     const setupTests = events.filter(isMessengerSetupSample);
-    return {activity,attention,assigned,booked,setupTests};
+    return {activity:activity.filter(event => !cancellationCards.has(event.event_key)),attention,assigned,booked,setupTests,cancellationCards};
   }
 
   function renderDailyInbox(targetKey) {
-    const {activity,attention,assigned,booked,setupTests} = inboxGroups(dailyEvents,state.followups,state.session?.user?.id);
+    const {activity,attention,assigned,booked,setupTests,cancellationCards} = inboxGroups(dailyEvents,state.followups,state.session?.user?.id);
     byId('clinic-attention-count').textContent = String(attention.length);
     const missedCalls = attention.filter(event=>event.kind==='call.followup_needed').length;
     byId('clinic-home-attention').textContent = missedCalls===attention.length && missedCalls
@@ -3277,13 +3316,14 @@
     }
     const [events, fallback] = views[inboxFilter];
     if (targetKey) {
-      const index = events.findIndex(event => event.event_key === targetKey);
+      const displayKey = inboxFilter === 'all' ? cancellationCards.get(targetKey) || targetKey : targetKey;
+      const index = events.findIndex(event => event.event_key === displayKey);
       if (index >= 0) inboxPage = Math.floor(index / inboxPageSize);
     }
     const pageCount = Math.ceil(events.length / inboxPageSize);
     inboxPage = Math.min(inboxPage, Math.max(0, pageCount - 1));
     const start = inboxPage * inboxPageSize;
-    renderInboxEvents(events.slice(start, start + inboxPageSize), fallback);
+    renderInboxEvents(events.slice(start, start + inboxPageSize), fallback, cancellationCards);
     if (pageCount <= 1) return;
 
     const container = byId('clinic-inbox');
@@ -3319,6 +3359,7 @@
       inboxFilter = filter;
       renderDailyInbox(eventKey);
       card = locate();
+      if (!card && filter === 'all') card = [...byId('clinic-inbox').children].find(row => row.dataset.originalBookingKey === eventKey);
     }
     if (!card) return false;
     const confirmation = showConfirmation && card.querySelector('.clinic-messenger-confirmation');
@@ -4023,7 +4064,6 @@
       const service = event.details?.service || 'appointment';
       help.textContent = 'Cancel this ' + service + (slot ? ' on ' + slot : '') +
         '? This frees the time in Eden Calendar.';
-      if (cancellationRequestKey) help.textContent += ' After cancelling, reply to the patient in Messenger.';
     } else {
       timeZone = clinicTimeZone(event.location_id);
       const locationName = state.locations.find(location => location.id === event.location_id)?.name;
