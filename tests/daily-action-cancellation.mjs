@@ -20,7 +20,7 @@ const rescheduledBooking = {...appointment, event_key:'facial', details:{
   service:'Glow Reset facial', patientName:'Alex Example', appointmentDurationMinutes:30}};
 const change = {...cancellation, event_key:'reschedule', details:{...cancellation.details, service:'Glow Reset facial',
   messengerRequestAction:'change_time', relatedRequestKey:rescheduledBooking.event_key,
-  requestedTime:'Friday, December 18, 2026 at 2 pm'}};
+  requestedTime:'Friday, December 18, 2026 at 2 pm', rescheduleReportedByPhone:true}};
 const rescheduleState = {event_key:rescheduledBooking.event_key, action:'booked', recorded_action:'booked',
   appointment_at:'2026-12-18T07:00:00Z', created_at:'2026-12-16T04:15:00Z'};
 const confirmation = {...appointment, event_key:'pending'};
@@ -123,6 +123,7 @@ try {
   assert.equal(badge(change.event_key).textContent, 'Needs rescheduling');
   assert.match(row(change.event_key).textContent, /Current appointment.*3:00.*Requested new time.*2 pm/);
   assert.match(row(change.event_key).querySelector('.clinic-inbox-detail').textContent, /Name · Alex Example/);
+  assert.match(row(change.event_key).textContent, /arranged the change by phone/);
   action(change.event_key, 'Reschedule').click();
   let form = row(change.event_key).querySelector('form');
   assert.equal(form.querySelector('input[type="datetime-local"]').value, '2026-12-18T14:00');
@@ -136,7 +137,8 @@ try {
   form.dispatchEvent(new win.Event('submit', {cancelable:true}));
   await waitFor(()=>facialState.appointment_at === '2026-12-18T06:00:00Z');
   await waitFor(()=>row(change.event_key)?.textContent.includes('Time updated in Eden Calendar.'));
-  assert.equal(badge(change.event_key).textContent, 'Booked');
+  assert.equal(badge(change.event_key).textContent, 'Rescheduled');
+  assert.equal(badge(change.event_key).dataset.status, 'confirmed');
   assert.equal(row(rescheduledBooking.event_key), null);
   win.document.querySelector('#clinic-daily [data-filter="attention"]').click();
   assert.equal(row(change.event_key), null);

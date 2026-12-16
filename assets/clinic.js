@@ -3039,7 +3039,8 @@
       const assigneeName = clinicTeam.get(latest?.actor_user_id);
       const visit = clinicVisits.get(linkedReschedule ? originalKey : event.event_key);
       const statusLabel = visit ? 'Visit completed' : setupSample ? 'Setup test' :
-        cancelled || linkedCancelled ? 'Cancelled' : rescheduled ? 'Booked' : finished ? 'Handled' :
+        cancelled || linkedCancelled ? 'Cancelled' :
+        rescheduled || latest?.recorded_action === 'rescheduled' ? 'Rescheduled' : finished ? 'Handled' :
         canReschedule && latest?.action !== 'claimed' ? 'Needs rescheduling' : needsFollowup ? ({
         booked: 'Booked',
         claimed: ownClaim ? 'Assigned to you' : 'Assigned to ' + (assigneeName || 'teammate'),
@@ -3055,7 +3056,7 @@
       if (statusLabel) {
         const badge = document.createElement('span');
         badge.className = 'clinic-event-status';
-        if (['Booked', 'Confirmed', 'Visit completed'].includes(statusLabel)) badge.dataset.status = 'confirmed';
+        if (['Booked', 'Confirmed', 'Rescheduled', 'Visit completed'].includes(statusLabel)) badge.dataset.status = 'confirmed';
         if (statusLabel === 'Needs confirmation') badge.dataset.status = 'confirmation-needed';
         if (['Needs staff reply', 'Needs callback', 'Needs cancellation', 'Needs rescheduling'].includes(statusLabel)) badge.dataset.status = 'attention';
         if (statusLabel === 'Cancelled') badge.dataset.status = 'cancelled';
@@ -3065,7 +3066,7 @@
       const meta = document.createElement('small');
       meta.className = 'clinic-inbox-meta';
       const appointmentTime = Date.parse(latest?.appointment_at || event.details?.appointmentAt);
-      const showAppointment = ['Booked', 'Confirmed', 'Visit completed'].includes(statusLabel) &&
+      const showAppointment = ['Booked', 'Confirmed', 'Rescheduled', 'Visit completed'].includes(statusLabel) &&
         Number.isFinite(appointmentTime);
       const timeZone = event.details?.calendarEventId ? 'Asia/Manila' : clinicTimeZone(event.location_id);
       meta.textContent = [bookingSourceLabels[event.channel] || event.channel,
@@ -3117,6 +3118,11 @@
             dateStyle: 'medium', timeStyle: 'short', timeZone
           });
           row.append(current);
+          if (event.details?.rescheduleReportedByPhone === true) {
+            const phone = document.createElement('small');
+            phone.textContent = 'Patient says the clinic arranged the change by phone.';
+            row.append(phone);
+          }
         }
         if (event.details?.requestedTime) {
           const timing = document.createElement('small');
