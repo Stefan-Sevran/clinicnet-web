@@ -1122,7 +1122,16 @@ body[data-page="clinic"]:has(:is(#clinic-daily, #clinic-revenue-view):not([hidde
   align-items: end;
   margin-block: .45rem;
 }
-.clinic-facts-save { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem .9rem; }
+.clinic-facts-save { display: grid; justify-items: start; gap: .35rem; }
+.clinic-panel .clinic-facts-save .clinic-save-status { margin: 0; font-size: .85rem; }
+.clinic-panel .clinic-facts-save .clinic-save-status[data-kind="success"] { font-weight: 500; }
+@media (prefers-reduced-motion: no-preference) {
+  .clinic-facts-save .clinic-save-status[data-kind="success"] { animation: clinic-facts-saved 5s both; }
+}
+@keyframes clinic-facts-saved {
+  0%, 100% { opacity: 0; }
+  4%, 90% { opacity: 1; }
+}
 
 .clinic-support-dialog #clinic-ask-eden { margin-block: .75rem 1.25rem; }
 .clinic-support-dialog #clinic-help-question { width: 100%; box-sizing: border-box; resize: vertical; }

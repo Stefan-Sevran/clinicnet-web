@@ -1606,6 +1606,17 @@
       const serviceDetails = form.querySelector('[data-service-details]');
       const addService = form.querySelector('[data-add-service]');
       const addStatus = form.querySelector('[data-add-status]');
+      const note = form.querySelector('[data-facts-status]');
+      let savedNoticeTimer;
+      let editVersion = 0;
+      const markFactsEdited = () => {
+        editVersion++;
+        if (note.dataset.kind !== 'success') return;
+        clearTimeout(savedNoticeTimer);
+        delete note.dataset.kind;
+        note.textContent = '';
+      };
+      form.addEventListener('input', markFactsEdited);
       addService.onclick = () => {
         const name = serviceName.value.trim();
         const details = serviceDetails.value.trim();
@@ -1626,6 +1637,7 @@
           return;
         }
         services.value = updated;
+        markFactsEdited();
         form.elements.approved.checked = false;
         serviceName.value = serviceDetails.value = '';
         addStatus.textContent = 'Added to the list. Save clinic facts to make it available for automatic booking.';
@@ -1638,7 +1650,6 @@
       });
       let approved = data;
       for (const area of form.querySelectorAll('textarea')) area.value = data?.[area.name] || '';
-      const note = form.querySelector('[data-facts-status]');
       form.onsubmit = async event => {
         event.preventDefault();
         if (!current() || !form.reportValidity()) return;
@@ -1650,7 +1661,9 @@
           serviceName.focus();
           return;
         }
+        clearTimeout(savedNoticeTimer);
         delete note.dataset.kind;
+        const savedVersion = editVersion;
         const facts = Object.fromEntries([...form.querySelectorAll('textarea')].map(area=>[area.name,area.value.trim()]));
         if (Object.values(facts).some(value=>!value)) {
           note.textContent = 'Enter all four clinic facts.';
@@ -1709,8 +1722,18 @@
           if (missingServices.length) warnings.push(
             `Restore these services in Clinic facts or turn off their automatic booking: ${missingServices.join(', ')}.`
           );
-          if (!warnings.length) note.dataset.kind = 'success';
-          note.textContent = ['Clinic facts saved.', ...warnings].join(' ');
+          if (warnings.length) {
+            note.textContent = warnings.join(' ');
+          } else if (savedVersion !== editVersion) {
+            note.textContent = 'You have newer edits to save.';
+          } else {
+            note.dataset.kind = 'success';
+            note.textContent = 'Saved';
+            savedNoticeTimer = setTimeout(() => {
+              delete note.dataset.kind;
+              note.textContent = '';
+            }, 5000);
+          }
         } catch (error) {
           if (current()) note.textContent = isTemporaryWorkspaceError(error)
             ? 'Couldn’t confirm the save. Your edits are still here. Try again.'
