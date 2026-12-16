@@ -1582,7 +1582,8 @@
       const form = document.createElement('form');
       form.className = 'clinic-form clinic-approved-facts-form';
       form.innerHTML = `<div class="clinic-setup-title"><h2>Clinic facts</h2><small>Messenger</small></div>
-        <label>Services<textarea name="services" required maxlength="900"></textarea></label>
+        <label>Services<textarea name="services" required maxlength="900" aria-describedby="clinic-facts-services-count"></textarea>
+          <span class="clinic-facts-count" id="clinic-facts-services-count"></span></label>
         <p class="clinic-facts-hint">Use one service per line, such as “Cleaning: ₱1,500”. Use Add a service for a name without a price. Keep patient details out.</p>
         <details class="clinic-add-service">
           <summary>Add a service</summary>
@@ -1593,9 +1594,12 @@
           </div>
           <p role="status" data-add-status></p>
         </details>
-        <label>Opening hours<textarea name="hours" required maxlength="900"></textarea></label>
-        <label>Address<textarea name="address" required maxlength="900"></textarea></label>
-        <label>Booking instructions<textarea name="bookingRules" required maxlength="900"></textarea></label>
+        <label>Opening hours<textarea name="hours" required maxlength="900" aria-describedby="clinic-facts-hours-count"></textarea>
+          <span class="clinic-facts-count" id="clinic-facts-hours-count"></span></label>
+        <label>Address<textarea name="address" required maxlength="900" aria-describedby="clinic-facts-address-count"></textarea>
+          <span class="clinic-facts-count" id="clinic-facts-address-count"></span></label>
+        <label>Booking instructions<textarea name="bookingRules" required maxlength="900" aria-describedby="clinic-facts-bookingRules-count"></textarea>
+          <span class="clinic-facts-count" id="clinic-facts-bookingRules-count"></span></label>
         <label class="clinic-facts-confirm"><input name="approved" type="checkbox" required> I approve these facts for patient-facing use.</label>
         <div class="clinic-facts-save">
           <button type="submit">Save clinic facts</button>
@@ -1607,9 +1611,20 @@
       const addService = form.querySelector('[data-add-service]');
       const addStatus = form.querySelector('[data-add-status]');
       const note = form.querySelector('[data-facts-status]');
+      const fields = [...form.querySelectorAll('textarea')];
+      const updateFactCounts = () => {
+        for (const field of fields) {
+          const count = form.querySelector('#' + field.getAttribute('aria-describedby'));
+          const length = field.value.length;
+          count.textContent = length + ' / ' + field.maxLength + ' characters';
+          count.toggleAttribute('data-near-limit', length >= field.maxLength * .9);
+          if (length === field.maxLength) count.textContent += ' · Limit reached';
+        }
+      };
       let savedNoticeTimer;
       let editVersion = 0;
       const markFactsEdited = () => {
+        updateFactCounts();
         editVersion++;
         if (note.dataset.kind !== 'success') return;
         clearTimeout(savedNoticeTimer);
@@ -1649,7 +1664,8 @@
         addService.click();
       });
       let approved = data;
-      for (const area of form.querySelectorAll('textarea')) area.value = data?.[area.name] || '';
+      for (const area of fields) area.value = data?.[area.name] || '';
+      updateFactCounts();
       form.onsubmit = async event => {
         event.preventDefault();
         if (!current() || !form.reportValidity()) return;
@@ -1664,7 +1680,7 @@
         clearTimeout(savedNoticeTimer);
         delete note.dataset.kind;
         const savedVersion = editVersion;
-        const facts = Object.fromEntries([...form.querySelectorAll('textarea')].map(area=>[area.name,area.value.trim()]));
+        const facts = Object.fromEntries(fields.map(area=>[area.name,area.value.trim()]));
         if (Object.values(facts).some(value=>!value)) {
           note.textContent = 'Enter all four clinic facts.';
           return;
