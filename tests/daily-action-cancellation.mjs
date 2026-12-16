@@ -16,6 +16,13 @@ const cancellation = {...shared, event_key:'cancellation', kind:'inquiry.followu
   details:{service:'Skin consultation', messengerRequestAction:'cancel', relatedRequestKey:appointment.event_key,
     requestedTime:'December 18, 2026 at 10:00 AM', pageId:'1234567890', senderId:'1987654321'}};
 const stale = {...cancellation, event_key:'stale', details:{...cancellation.details, requestedTime:'December 18, 2026 at 3:00 PM'}};
+const rescheduledBooking = {...appointment, event_key:'facial', details:{
+  service:'Glow Reset facial', patientName:'Alex Example', appointmentDurationMinutes:30}};
+const change = {...cancellation, event_key:'reschedule', details:{...cancellation.details, service:'Glow Reset facial',
+  messengerRequestAction:'change_time', relatedRequestKey:rescheduledBooking.event_key,
+  requestedTime:'Friday, December 18, 2026 at 2 pm'}};
+const rescheduleState = {event_key:rescheduledBooking.event_key, action:'booked', recorded_action:'booked',
+  appointment_at:'2026-12-18T07:00:00Z', created_at:'2026-12-16T04:15:00Z'};
 const confirmation = {...appointment, event_key:'pending'};
 const initialBookingState = {event_key:appointment.event_key, action:'booked', recorded_action:'booked',
   appointment_at:'2026-12-18T02:00:00Z', created_at:'2026-12-16T04:15:00Z'};
@@ -24,14 +31,17 @@ const dom = new JSDOM(html, {url:'https://workspace.test/clinic/?view=daily',run
 try {
   const {window:win} = dom;
   win.HTMLElement.prototype.scrollIntoView = function () {};
+  win.Date.now = () => Date.parse('2026-12-16T05:00:00Z');
   let bookingState = initialBookingState;
+  let facialState = rescheduleState;
+  let conflict = true;
   const calendarWrites = [];
   const taskActions = [];
   const responses = {
     '/clinic/public-config':{supabaseUrl:'https://example.test',publishableKey:'fixture'},
     '/clinic/accounts':[{id:account_id,name:'Demo clinic'}],
     '/clinic/locations':[{id:location_id,name:'Manila fixture',timezone:'Asia/Manila'}],
-    '/clinic/bookings':[], '/clinic/inbox':[cancellation, appointment, stale, confirmation], '/clinic/connections':[],
+    '/clinic/bookings':[], '/clinic/inbox':[cancellation, appointment, stale, confirmation, rescheduledBooking, change], '/clinic/connections':[],
     '/clinic/followups':[]
   };
   win.fetch = async (raw, options) => {
@@ -45,6 +55,12 @@ try {
     rpc:async(name,args)=>{
       if (name === 'save_clinic_calendar_appointment') {
         calendarWrites.push(args);
+        if (args.p_action === 'rescheduled') {
+          if (conflict) return {error:{code:'23505'}};
+          facialState = {...facialState, recorded_action:'rescheduled', appointment_at:'2026-12-18T06:00:00Z',
+            previous_appointment_at:facialState.appointment_at, created_at:'2026-12-16T05:00:00Z'};
+          return {data:[]};
+        }
         bookingState = {...bookingState, action:'handled', recorded_action:'cancelled', appointment_at:null,
           previous_appointment_at:initialBookingState.appointment_at, created_at:'2026-12-16T05:00:00Z'};
       }
@@ -53,7 +69,7 @@ try {
     from(table) {
       const builder = {select:()=>builder,eq:()=>builder,order:()=>builder,in:()=>builder,
         maybeSingle:async()=>({data:table==='clinic_memberships'?{role:'owner'}:null}),
-        then(resolve){resolve({data:table==='clinic_followup_states'?[bookingState]:[]});}};
+        then(resolve){resolve({data:table==='clinic_followup_states'?[bookingState, facialState]:[]});}};
       return builder;
     }
   })};
@@ -69,8 +85,9 @@ try {
   assert.equal(badge(cancellation.event_key).textContent, 'Needs cancellation');
   assert.equal(badge(cancellation.event_key).dataset.status, 'attention');
   assert.equal(row(appointment.event_key), null);
-  action(cancellation.event_key, 'Open original booking').click();
-  assert.equal(badge(appointment.event_key).dataset.status, 'confirmed');
+  win.document.querySelector('#clinic-daily [data-filter="booked"]').click();
+  assert.equal(badge(cancellation.event_key).textContent, 'Needs cancellation');
+  assert.equal(row(appointment.event_key), null);
   win.document.querySelector('#clinic-daily [data-filter="all"]').click();
   assert.equal(row(appointment.event_key), null);
   assert.equal(badge(confirmation.event_key).dataset.status, 'confirmation-needed');
@@ -102,6 +119,29 @@ try {
   assert.equal(row(cancellation.event_key), null);
   assert.equal(row(appointment.event_key), null);
   assert.ok(row(confirmation.event_key));
+  assert.equal(row(rescheduledBooking.event_key), null);
+  assert.equal(badge(change.event_key).textContent, 'Needs rescheduling');
+  assert.match(row(change.event_key).textContent, /Current appointment.*3:00.*Requested new time.*2 pm/);
+  assert.match(row(change.event_key).querySelector('.clinic-inbox-detail').textContent, /Name · Alex Example/);
+  action(change.event_key, 'Reschedule').click();
+  let form = row(change.event_key).querySelector('form');
+  assert.equal(form.querySelector('input[type="datetime-local"]').value, '2026-12-18T14:00');
+  assert.equal(form.querySelector('input[type="number"]').value, '30');
+  form.dispatchEvent(new win.Event('submit', {cancelable:true}));
+  await waitFor(()=>form.textContent.includes('This time may be taken'));
+  assert.equal(facialState.appointment_at, '2026-12-18T07:00:00Z');
+  assert.equal(calendarWrites[1].p_event_key, rescheduledBooking.event_key);
+  assert.equal(calendarWrites[1].p_prior_action_at, rescheduleState.created_at);
+  conflict = false;
+  form.dispatchEvent(new win.Event('submit', {cancelable:true}));
+  await waitFor(()=>facialState.appointment_at === '2026-12-18T06:00:00Z');
+  await waitFor(()=>row(change.event_key)?.textContent.includes('Time updated in Eden Calendar.'));
+  assert.equal(badge(change.event_key).textContent, 'Booked');
+  assert.equal(row(rescheduledBooking.event_key), null);
+  win.document.querySelector('#clinic-daily [data-filter="attention"]').click();
+  assert.equal(row(change.event_key), null);
+  assert.equal(taskActions.length, 0);
+  console.log('PASS: The same card handles rescheduling, keeps the original on a conflict, and clears it from Needs attention on success.');
   console.log('PASS: One card releases the slot, leaves messaging optional, and clears the cancellation from Needs attention.');
 } finally {
   dom.window.close();

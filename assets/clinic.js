@@ -2984,7 +2984,19 @@
       requested === clinicDateTimeValue(booking.appointment_at, clinicTimeZone(event.location_id)));
   }
 
-  function renderInboxEvents(events, fallback, cancellationCards) {
+  function rescheduleBookingKey(event) {
+    return event.channel === 'facebook_messenger' && event.details?.messengerRequestAction === 'change_time'
+      ? event.details.relatedRequestKey : null;
+  }
+
+  function matchesRequestedReschedule(event, booking) {
+    const requested = requestedAppointmentValue(event.details?.requestedTime);
+    return booking?.action === 'booked' && booking.recorded_action === 'rescheduled' &&
+      Date.parse(booking.created_at) >= Date.parse(event.occurred_at) && Boolean(requested) &&
+      requested === clinicDateTimeValue(booking.appointment_at, clinicTimeZone(event.location_id));
+  }
+
+  function renderInboxEvents(events, fallback, appointmentCards) {
     const container = byId('clinic-inbox');
     if (!events.length) return empty(container, fallback);
     const previousRows = new Map([...container.children].map(row => [row.dataset.eventKey,row]));
@@ -3011,15 +3023,24 @@
       const finished = cancellationRequest && cancellationFinished(event, state.followups);
       const linkedBooked = cancellationRequest && originalState?.action === 'booked' && !finished;
       const canCancelLinkedBooking = linkedBooked && matchesCancellationSlot(event, originalState);
-      const combined = originalKey && cancellationCards.get(originalKey) === event.event_key;
+      const combined = originalKey && appointmentCards.get(originalKey) === event.event_key;
+      const rescheduleRequest = Boolean(rescheduleBookingKey(event));
+      const linkedReschedule = rescheduleRequest && combined && originalState?.action === 'booked';
+      const rescheduled = linkedReschedule && matchesRequestedReschedule(event, originalState);
+      const canReschedule = linkedReschedule && !rescheduled && latest?.action !== 'handled' &&
+        (latest?.action !== 'claimed' || latest.actor_user_id === state.session?.user?.id) &&
+        !clinicVisits.has(originalKey) && Date.parse(originalState.appointment_at) > Date.now() &&
+        Boolean(requestedAppointmentValue(event.details.requestedTime));
+      if (linkedReschedule) title.textContent = rescheduled ? 'Messenger booking' : 'Messenger reschedule request';
       if (combined) row.dataset.originalBookingKey = originalKey;
       if (linkedCancelled) title.textContent = 'Messenger booking';
       const cancelled = latest?.recorded_action === 'cancelled';
       const ownClaim = latest?.action === 'claimed' && latest.actor_user_id === state.session?.user?.id;
       const assigneeName = clinicTeam.get(latest?.actor_user_id);
-      const visit = clinicVisits.get(event.event_key);
+      const visit = clinicVisits.get(linkedReschedule ? originalKey : event.event_key);
       const statusLabel = visit ? 'Visit completed' : setupSample ? 'Setup test' :
-        cancelled || linkedCancelled ? 'Cancelled' : finished ? 'Handled' : needsFollowup ? ({
+        cancelled || linkedCancelled ? 'Cancelled' : rescheduled ? 'Booked' : finished ? 'Handled' :
+        canReschedule && latest?.action !== 'claimed' ? 'Needs rescheduling' : needsFollowup ? ({
         booked: 'Booked',
         claimed: ownClaim ? 'Assigned to you' : 'Assigned to ' + (assigneeName || 'teammate'),
         handled: 'Handled'
@@ -3036,7 +3057,7 @@
         badge.className = 'clinic-event-status';
         if (['Booked', 'Confirmed', 'Visit completed'].includes(statusLabel)) badge.dataset.status = 'confirmed';
         if (statusLabel === 'Needs confirmation') badge.dataset.status = 'confirmation-needed';
-        if (['Needs staff reply', 'Needs callback', 'Needs cancellation'].includes(statusLabel)) badge.dataset.status = 'attention';
+        if (['Needs staff reply', 'Needs callback', 'Needs cancellation', 'Needs rescheduling'].includes(statusLabel)) badge.dataset.status = 'attention';
         if (statusLabel === 'Cancelled') badge.dataset.status = 'cancelled';
         badge.textContent = statusLabel;
         heading.append(badge);
@@ -3090,9 +3111,16 @@
           patient.textContent = 'For the visitor’s ' + event.details.bookingFor;
           details.append(patient);
         }
+        if (linkedReschedule && !rescheduled) {
+          const current = document.createElement('small');
+          current.textContent = 'Current appointment · ' + new Date(originalState.appointment_at).toLocaleString(undefined, {
+            dateStyle: 'medium', timeStyle: 'short', timeZone
+          });
+          row.append(current);
+        }
         if (event.details?.requestedTime) {
           const timing = document.createElement('small');
-          timing.textContent = (patientRescheduled ? 'Original requested time' : linkedBooked || linkedCancelled ? 'Appointment time' : 'Requested time') +
+          timing.textContent = (rescheduled ? 'Rescheduled to' : linkedReschedule ? 'Requested new time' : patientRescheduled ? 'Original requested time' : linkedBooked || linkedCancelled ? 'Appointment time' : 'Requested time') +
             ' · ' + event.details.requestedTime;
           (patientRescheduled ? details : row).append(timing);
         }
@@ -3114,7 +3142,12 @@
           }
           row.append(change);
         }
-        if (event.details?.demo !== true) appendPatientDetails(details, event.details);
+        if (event.details?.demo !== true && originalBooking?.details?.demo !== true) {
+          appendPatientDetails(details, {
+            patientName: patientName(event.details) || patientName(originalBooking?.details),
+            contact: event.details?.contact || originalBooking?.details?.contact
+          });
+        }
         const alert = document.createElement('small');
         const alertLabels = {
           sent: 'Email alert: sent to provider',
@@ -3128,7 +3161,10 @@
           alertLabels[event.notification_state] || 'Email alert: status unavailable';
         if (event.channel !== 'staff_booking') details.append(alert);
         const messengerLink = event.channel === 'facebook_messenger' && messengerInboxLink(event.details);
-        const confirmation = messengerConfirmation(event, latest, messengerLink, previous?.querySelector('.clinic-messenger-confirmation'), visit);
+        const bookingForCard = linkedReschedule ? originalBooking : event;
+        const bookingState = linkedReschedule ? originalState : latest;
+        const confirmation = messengerConfirmation(bookingForCard, bookingState, messengerLink,
+          previous?.querySelector('.clinic-messenger-confirmation'), visit);
         if (messengerLink && !confirmation) {
           const line = document.createElement('small');
           line.append(messengerLink);
@@ -3154,7 +3190,15 @@
           }
           row.append(note);
         }
-        if (originalBooking && !(combined && linkedCancelled)) {
+        if (rescheduled && messengerLink) {
+          const note = document.createElement('p');
+          note.className = 'clinic-cancellation-note';
+          const reply = messengerLink.cloneNode(true);
+          reply.textContent = 'Message patient in Messenger';
+          note.append('Time updated in Eden Calendar. ', reply);
+          row.append(note);
+        }
+        if (originalBooking && !combined) {
           const original = document.createElement('button');
           original.type = 'button';
           original.className = 'clinic-secondary';
@@ -3173,14 +3217,15 @@
           });
           row.append(appointment);
         }
-        const hasVisitControls = visitRecordsAvailable && latest?.action === 'booked' && event.details?.demo !== true &&
-          latest.appointment_at && Date.parse(latest.appointment_at) <= Date.now();
+        const hasVisitControls = visitRecordsAvailable && bookingState?.action === 'booked' && bookingForCard.details?.demo !== true &&
+          bookingState.appointment_at && Date.parse(bookingState.appointment_at) <= Date.now();
         if (hasVisitControls) {
-          ClinicRescue.visitControls(row, {event, latest, visit, events:dailyEvents, client:state.client,
+          ClinicRescue.visitControls(row, {event:bookingForCard, latest:bookingState, visit, events:dailyEvents, client:state.client,
             currency:()=>state.visitCurrency,timezone:clinicTimeZone(event.location_id),
             refresh:() => refreshActivity()});
         }
         const actions = linkedCancelled && combined ? [['restore-linked', 'Restore booking']] :
+          rescheduled && !visit ? [['reschedule-linked', 'Change time'], ['cancel-linked', 'Cancel booking']] :
           visit || finished ? [] : cancelled ? [['restored', 'Restore booking']] :
           latest?.action === 'booked' ? [['rescheduled', 'Change time'], ['cancelled', 'Cancel booking']] :
           latest?.action === 'claimed' ? (ownClaim ? [
@@ -3196,13 +3241,14 @@
           else actions.push(['booked', label]);
         }
         const canAssign = !latest || ['claimed', 'reopened'].includes(latest.action);
-        if (!finished && canManageClinic && canAssign) {
+        if (!finished && !rescheduled && canManageClinic && canAssign) {
           if (assignmentOptions(latest).length) {
             actions.push(['assign', latest?.action === 'claimed' ? 'Reassign' : 'Assign to teammate']);
           } else if (clinicTeamAvailable && isClinicOwner && clinicTeam.size === 1) {
             actions.push(['invite', 'Invite a teammate']);
           }
         }
+        if (canReschedule) actions.unshift(['reschedule-linked', 'Reschedule']);
         if (canCancelLinkedBooking) actions.unshift(['cancel-linked', 'Cancel booking']);
         if (actions.length) {
           const controls = document.createElement('div');
@@ -3224,6 +3270,9 @@
             button.addEventListener('click', () => {
               if (action === 'cancel-linked') {
                 showAppointmentEditor(originalBooking, controls, button, 'cancelled', originalState, event.event_key);
+              } else if (action === 'reschedule-linked') {
+                showAppointmentEditor(originalBooking, controls, button, 'rescheduled', originalState,
+                  event.event_key, canReschedule ? event : undefined);
               } else if (action === 'restore-linked') {
                 showAppointmentEditor(originalBooking, controls, button, 'restored', originalState);
               } else if (['booked', 'rescheduled', 'cancelled', 'restored'].includes(action)) {
@@ -3263,39 +3312,55 @@
 
   function inboxGroups(events, followups, userId) {
     const eventsByKey = new Map(events.map(event => [event.event_key, event]));
-    const cancellationCards = new Map();
+    const appointmentCards = new Map();
     const duplicateRequests = new Set();
-    for (const event of events) {
-      const key = cancellationBookingKey(event);
+    // Prefer an actionable cancellation, then the most recent reschedule request for the same booking.
+    const requests = events.filter(event => cancellationBookingKey(event) || rescheduleBookingKey(event))
+      .sort((a, b) => Number(Boolean(cancellationBookingKey(b))) - Number(Boolean(cancellationBookingKey(a))) ||
+        Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
+    for (const event of requests) {
+      const cancelling = cancellationBookingKey(event);
+      const key = cancelling || rescheduleBookingKey(event);
       const original = key && eventsByKey.get(key);
       if (!original || original.account_id !== event.account_id || original.location_id !== event.location_id) continue;
       const booking = followups.get(key);
-      if (booking?.recorded_action !== 'cancelled' &&
+      if (cancelling && booking?.recorded_action !== 'cancelled' &&
           (cancellationFinished(event, followups) || !matchesCancellationSlot(event, booking))) continue;
-      if (cancellationCards.has(key)) duplicateRequests.add(event.event_key);
-      else cancellationCards.set(key, event.event_key);
+      if (!cancelling && booking?.action !== 'booked' && booking?.recorded_action !== 'cancelled') continue;
+      if (appointmentCards.has(key) || (!cancelling && booking?.recorded_action === 'cancelled')) {
+        duplicateRequests.add(event.event_key);
+      } else {
+        appointmentCards.set(key, event.event_key);
+      }
     }
     const activity = events.filter(event => !isMessengerSetupSample(event) && !duplicateRequests.has(event.event_key));
     const attention = activity.filter(event => {
-      if (!event.event_key || !followupKinds.includes(event.kind) || cancellationFinished(event, followups)) return false;
+      if (!event.event_key || !followupKinds.includes(event.kind) || cancellationFinished(event, followups) ||
+          matchesRequestedReschedule(event, followups.get(rescheduleBookingKey(event)))) return false;
       const action = followups.get(event.event_key)?.action;
       return !action || action === 'reopened';
     });
     const assigned = activity.filter(event => {
       const latest = followups.get(event.event_key);
-      return latest?.action === 'claimed' && latest.actor_user_id === userId && !cancellationFinished(event, followups);
+      return latest?.action === 'claimed' && latest.actor_user_id === userId && !cancellationFinished(event, followups) &&
+        !matchesRequestedReschedule(event, followups.get(rescheduleBookingKey(event)));
     });
     const booked = activity.filter(event => {
       const followup = followups.get(event.event_key);
       return followup?.recorded_action !== 'cancelled' &&
         (followup?.action === 'booked' || bookingStatus(event) === 'Confirmed');
     });
+    const displayedBookings = booked.map(event => {
+      const linked = eventsByKey.get(appointmentCards.get(event.event_key));
+      return linked || event;
+    });
     const setupTests = events.filter(isMessengerSetupSample);
-    return {activity:activity.filter(event => !cancellationCards.has(event.event_key)),attention,assigned,booked,setupTests,cancellationCards};
+    return {activity:activity.filter(event => !appointmentCards.has(event.event_key)),
+      attention,assigned,booked:displayedBookings,setupTests,appointmentCards};
   }
 
   function renderDailyInbox(targetKey) {
-    const {activity,attention,assigned,booked,setupTests,cancellationCards} = inboxGroups(dailyEvents,state.followups,state.session?.user?.id);
+    const {activity,attention,assigned,booked,setupTests,appointmentCards} = inboxGroups(dailyEvents,state.followups,state.session?.user?.id);
     byId('clinic-attention-count').textContent = String(attention.length);
     const missedCalls = attention.filter(event=>event.kind==='call.followup_needed').length;
     byId('clinic-home-attention').textContent = missedCalls===attention.length && missedCalls
@@ -3303,8 +3368,9 @@
       : attention.length ? attention.length + (attention.length===1 ? ' inquiry needs attention' : ' inquiries need attention')
       : 'No inquiries need attention';
     renderWorkspaceAlerts(activity, attention, booked);
+    const urgent = new Set(attention);
     const views = {
-      all: [activity, 'No activity yet for this location.'],
+      all: [[...attention, ...activity.filter(event => !urgent.has(event))], 'No activity yet for this location.'],
       attention: [attention, 'No unclaimed inquiries need follow-up.'],
       assigned: [assigned, 'No inquiries are assigned to you.'],
       booked: [booked, 'No confirmed bookings in recent activity.'],
@@ -3316,14 +3382,14 @@
     }
     const [events, fallback] = views[inboxFilter];
     if (targetKey) {
-      const displayKey = inboxFilter === 'all' ? cancellationCards.get(targetKey) || targetKey : targetKey;
+      const displayKey = events.some(event => event.event_key === targetKey) ? targetKey : appointmentCards.get(targetKey);
       const index = events.findIndex(event => event.event_key === displayKey);
       if (index >= 0) inboxPage = Math.floor(index / inboxPageSize);
     }
     const pageCount = Math.ceil(events.length / inboxPageSize);
     inboxPage = Math.min(inboxPage, Math.max(0, pageCount - 1));
     const start = inboxPage * inboxPageSize;
-    renderInboxEvents(events.slice(start, start + inboxPageSize), fallback, cancellationCards);
+    renderInboxEvents(events.slice(start, start + inboxPageSize), fallback, appointmentCards);
     if (pageCount <= 1) return;
 
     const container = byId('clinic-inbox');
@@ -3359,7 +3425,7 @@
       inboxFilter = filter;
       renderDailyInbox(eventKey);
       card = locate();
-      if (!card && filter === 'all') card = [...byId('clinic-inbox').children].find(row => row.dataset.originalBookingKey === eventKey);
+      if (!card) card = [...byId('clinic-inbox').children].find(row => row.dataset.originalBookingKey === eventKey);
     }
     if (!card) return false;
     const confirmation = showConfirmation && card.querySelector('.clinic-messenger-confirmation');
@@ -4051,7 +4117,7 @@
     }
   });
 
-  function showAppointmentEditor(event, controls, opener, action, latest, cancellationRequestKey) {
+  function showAppointmentEditor(event, controls, opener, action, latest, linkedRequestKey, rescheduleRequest) {
     const form = document.createElement('form');
     form.className = 'clinic-appointment-editor';
     const help = document.createElement('p');
@@ -4073,7 +4139,8 @@
       input.type = 'datetime-local';
       input.required = true;
       const previousTime = action === 'restored' ? latest?.previous_appointment_at : latest?.appointment_at;
-      const requested = action === 'booked' && requestedAppointmentValue(event.details?.requestedTime);
+      const requested = (action === 'booked' || rescheduleRequest) &&
+        requestedAppointmentValue((rescheduleRequest || event).details?.requestedTime);
       const future = requested && requested >= clinicDateTimeValue(new Date(Date.now() + 60000).toISOString(), timeZone);
       input.value = future ? requested : clinicDateTimeValue(previousTime, timeZone);
       label.append(input);
@@ -4090,7 +4157,10 @@
       form.append(label, durationLabel);
       help.textContent = 'Enter the agreed time in ' + (locationName ? locationName + ' time' : 'the clinic’s time zone') +
         ' (' + timeZone + ').';
-      if (future) help.textContent = 'Prefilled from the request. ' + help.textContent;
+      if (rescheduleRequest) {
+        help.textContent = future ? 'The requested time is prefilled. Saving moves the booking in Eden Calendar. You can then message the patient.' :
+          'The requested time has passed. Agree a new time with the patient before saving.';
+      } else if (future) help.textContent = 'Prefilled from the request. ' + help.textContent;
       if (action === 'restored') {
         help.textContent = 'Check that the appointment time is still available. ' + help.textContent;
       }
@@ -4189,7 +4259,7 @@
           cancelled: 'Booking cancelled.', restored: 'Booking restored.'
         }[action], 'success');
         if (workspaceView !== 'daily' ||
-            (cancellationRequestKey && openBookedActivity(cancellationRequestKey, false, 'all')) ||
+            (linkedRequestKey && openBookedActivity(linkedRequestKey, false, 'all')) ||
             (!cancelling && openBookedActivity(event.event_key, event.channel === 'facebook_messenger'))) return;
         inboxFilters.find(button => button.dataset.filter === inboxFilter)?.focus();
       } catch {
