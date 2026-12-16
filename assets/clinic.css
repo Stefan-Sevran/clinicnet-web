@@ -820,7 +820,10 @@ body[data-page="clinic"]:has(:is(#clinic-daily, #clinic-revenue-view):not([hidde
 .clinic-inbox-meta { color: var(--clinic-work-muted); }
 .clinic-inbox-card .clinic-inbox-subject { color: var(--clinic-work-ink); font-weight: 600; }
 :is(#clinic-daily, #clinic-revenue-view) .clinic-event-status { color: var(--clinic-work-muted); background: #eef0f5; }
-#clinic-daily .clinic-event-status[data-status="attention"] { color: var(--clinic-work-violet); background: var(--clinic-work-tint); }
+#clinic-daily .clinic-event-status[data-status="confirmed"] { color: #176345; background: #e4f5ec; }
+#clinic-daily .clinic-event-status[data-status="attention"] { color: #8b3025; background: #fbece7; }
+#clinic-daily .clinic-event-status[data-status="confirmation-needed"] { color: #704812; background: #fff1d8; }
+#clinic-daily .clinic-inbox-card .clinic-cancellation-note { color: var(--clinic-work-muted); font-size: .86rem; }
 .clinic-inbox-controls, .clinic-inbox-more > div { display: flex; flex-wrap: wrap; gap: .5rem; align-items: start; }
 .clinic-inbox-more-row { flex-basis: 100%; }
 .clinic-inbox-controls .clinic-followup-button { margin: 0; }

@@ -2985,6 +2985,16 @@
       const setupSample = isMessengerSetupSample(event);
       if (setupSample) title.textContent = 'Messenger setup test';
       const latest = state.followups.get(event.event_key);
+      const originalKey = messengerTask ? event.details.relatedRequestKey : null;
+      const originalBooking = originalKey && dailyEvents.find(item => item.event_key === originalKey &&
+        item.account_id === event.account_id && item.location_id === event.location_id);
+      const originalState = originalBooking && state.followups.get(originalKey);
+      const cancellationRequest = messengerTask && event.details.messengerRequestAction === 'cancel';
+      const linkedCancelled = cancellationRequest && originalState?.recorded_action === 'cancelled';
+      const linkedBooked = cancellationRequest && originalState?.action === 'booked' && !linkedCancelled;
+      const requestedSlot = cancellationRequest && requestedAppointmentValue(event.details.requestedTime);
+      const canCancelLinkedBooking = linkedBooked && requestedSlot &&
+        requestedSlot === clinicDateTimeValue(originalState.appointment_at, clinicTimeZone(event.location_id));
       const cancelled = latest?.recorded_action === 'cancelled';
       const ownClaim = latest?.action === 'claimed' && latest.actor_user_id === state.session?.user?.id;
       const assigneeName = clinicTeam.get(latest?.actor_user_id);
@@ -2996,7 +3006,7 @@
       }[latest?.action] || {
         'call.followup_needed': 'Needs callback',
         'booking.requested': 'Needs confirmation',
-        'inquiry.followup_needed': 'Needs staff reply'
+        'inquiry.followup_needed': linkedBooked ? 'Needs cancellation' : 'Needs staff reply'
       }[event.kind]) : bookingStatus(event);
       const heading = document.createElement('div');
       heading.className = 'clinic-event-heading';
@@ -3005,7 +3015,8 @@
         const badge = document.createElement('span');
         badge.className = 'clinic-event-status';
         if (['Booked', 'Confirmed', 'Visit completed'].includes(statusLabel)) badge.dataset.status = 'confirmed';
-        if (statusLabel.startsWith('Needs ')) badge.dataset.status = 'attention';
+        if (statusLabel === 'Needs confirmation') badge.dataset.status = 'confirmation-needed';
+        if (['Needs staff reply', 'Needs callback', 'Needs cancellation'].includes(statusLabel)) badge.dataset.status = 'attention';
         if (statusLabel === 'Cancelled') badge.dataset.status = 'cancelled';
         badge.textContent = statusLabel;
         heading.append(badge);
@@ -3061,7 +3072,7 @@
         }
         if (event.details?.requestedTime) {
           const timing = document.createElement('small');
-          timing.textContent = (patientRescheduled ? 'Original requested time' : 'Requested time') +
+          timing.textContent = (patientRescheduled ? 'Original requested time' : linkedBooked || linkedCancelled ? 'Appointment time' : 'Requested time') +
             ' · ' + event.details.requestedTime;
           (patientRescheduled ? details : row).append(timing);
         }
@@ -3103,12 +3114,28 @@
           line.append(messengerLink);
           details.append(line);
         }
-        const originalKey = event.details?.relatedRequestKey;
-        if (messengerTask && originalKey && dailyEvents.some(item => item.event_key === originalKey)) {
+        if (cancellationRequest) {
+          const note = document.createElement('p');
+          note.className = 'clinic-cancellation-note';
+          if (linkedCancelled) {
+            note.textContent = latest?.action === 'handled'
+              ? 'Booking cancelled in Eden Calendar.'
+              : 'Booking cancelled. Reply to the patient in Messenger, then mark this request handled.';
+            if (messengerLink && latest?.action !== 'handled') note.append(' ', messengerLink);
+          } else if (canCancelLinkedBooking) {
+            note.textContent = 'This appointment is still booked. Cancel the booking to free the slot in Eden Calendar.';
+          } else if (linkedBooked) {
+            note.textContent = 'Review the time on the original booking before cancelling.';
+          } else {
+            note.textContent = 'Review the appointment in Eden Calendar before marking this request handled.';
+          }
+          row.append(note);
+        }
+        if (originalBooking) {
           const original = document.createElement('button');
           original.type = 'button';
           original.className = 'clinic-secondary';
-          original.textContent = 'Open original request';
+          original.textContent = cancellationRequest ? 'Open original booking' : 'Open original request';
           original.addEventListener('click', () => openBookedActivity(originalKey, false, 'all'));
           const line = document.createElement('small');
           line.append(original);
@@ -3152,6 +3179,7 @@
             actions.push(['invite', 'Invite a teammate']);
           }
         }
+        if (canCancelLinkedBooking) actions.unshift(['cancel-linked', 'Cancel booking']);
         if (actions.length) {
           const controls = document.createElement('div');
           controls.className = 'clinic-inbox-controls';
@@ -3170,7 +3198,9 @@
             if (!primary) button.classList.add('clinic-secondary');
             button.textContent = label;
             button.addEventListener('click', () => {
-              if (['booked', 'rescheduled', 'cancelled', 'restored'].includes(action)) {
+              if (action === 'cancel-linked') {
+                showAppointmentEditor(originalBooking, controls, button, 'cancelled', originalState, event.event_key);
+              } else if (['booked', 'rescheduled', 'cancelled', 'restored'].includes(action)) {
                 showAppointmentEditor(event, controls, button, action, latest);
               } else if (action === 'assign') showAssignmentEditor(event, latest, controls, button);
               else if (action === 'invite') openTeammateInvite();
@@ -3980,14 +4010,20 @@
     }
   });
 
-  function showAppointmentEditor(event, controls, opener, action, latest) {
+  function showAppointmentEditor(event, controls, opener, action, latest, cancellationRequestKey) {
     const form = document.createElement('form');
     form.className = 'clinic-appointment-editor';
     const help = document.createElement('p');
     const cancelling = action === 'cancelled';
     let input, duration, timeZone;
     if (cancelling) {
-      help.textContent = 'Cancel this appointment? It will remain in All activity as Cancelled.';
+      const slot = latest?.appointment_at && new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'medium', timeStyle: 'short', timeZone: clinicTimeZone(event.location_id)
+      }).format(new Date(latest.appointment_at));
+      const service = event.details?.service || 'appointment';
+      help.textContent = 'Cancel this ' + service + (slot ? ' on ' + slot : '') +
+        '? This frees the time in Eden Calendar.';
+      if (cancellationRequestKey) help.textContent += ' After cancelling, reply to the patient in Messenger.';
     } else {
       timeZone = clinicTimeZone(event.location_id);
       const locationName = state.locations.find(location => location.id === event.location_id)?.name;
@@ -4113,6 +4149,7 @@
           cancelled: 'Booking cancelled.', restored: 'Booking restored.'
         }[action], 'success');
         if (workspaceView !== 'daily' ||
+            (cancellationRequestKey && openBookedActivity(cancellationRequestKey, false, 'all')) ||
             (!cancelling && openBookedActivity(event.event_key, event.channel === 'facebook_messenger'))) return;
         inboxFilters.find(button => button.dataset.filter === inboxFilter)?.focus();
       } catch {
