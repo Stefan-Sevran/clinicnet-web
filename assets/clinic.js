@@ -1554,6 +1554,115 @@
     return options;
   }
 
+  async function loadClinicFactSources(host, locationId, current) {
+    const rpc = (params = {}) => timedRead(state.client.rpc('workspace_clinic_fact_sources', {
+      p_location: locationId, ...params
+    }));
+    const form = document.createElement('form');
+    form.className = 'clinic-form';
+    form.innerHTML = `<h3>Sources for review</h3>
+      <p>Use these links to check clinic details before approving them.</p>
+      <label>Clinic website (optional)
+        <input name="websiteUrl" type="url" maxlength="2048" placeholder="https://your-clinic.com">
+      </label>
+      <label>Google Maps listing (optional)
+        <input name="mapsUrl" type="url" maxlength="2048" placeholder="https://maps.app.goo.gl/…">
+      </label>
+      <div class="clinic-facts-save">
+        <button type="submit">Save source links</button>
+        <p class="clinic-save-status" role="status"></p>
+      </div>
+      <div class="clinic-appointment-actions" data-source-links></div>`;
+    const website = form.elements.websiteUrl;
+    const maps = form.elements.mapsUrl;
+    const note = form.querySelector('[role="status"]');
+    const links = form.querySelector('[data-source-links]');
+    const save = form.querySelector('[type="submit"]');
+    host.replaceChildren(form);
+    let revision;
+    let busy = false;
+
+    function publicUrl(value, mapsOnly) {
+      if (!value.trim()) return '';
+      try {
+        const url = new URL(value.trim());
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || !url.hostname.includes('.')) return null;
+        if (mapsOnly && (url.protocol !== 'https:' || url.port ||
+            !((['google.com', 'www.google.com'].includes(url.hostname) && /^\/maps(?:\/|$)/.test(url.pathname)) ||
+            (url.hostname === 'maps.google.com' && url.pathname.startsWith('/')) ||
+            (url.hostname === 'goo.gl' && /^\/maps\/[\w-]+$/.test(url.pathname)) ||
+            (url.hostname === 'maps.app.goo.gl' && /^\/[\w-]+$/.test(url.pathname))))) return null;
+        return url.href.length <= 2048 ? url.href : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function showSaved(data) {
+      revision = data.revision;
+      website.value = data.websiteUrl;
+      maps.value = data.mapsUrl;
+      links.replaceChildren();
+      for (const [label, url] of [['Open clinic website', publicUrl(data.websiteUrl, false)],
+        ['Open Google Maps listing', publicUrl(data.mapsUrl, true)]]) {
+        if (!url) continue;
+        const link = document.createElement('a');
+        link.textContent = label;
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        links.append(link);
+      }
+    }
+
+    function setBusy(value) {
+      busy = value;
+      save.disabled = website.disabled = maps.disabled = value;
+    }
+    form.addEventListener('input', () => {
+      website.setCustomValidity('');
+      maps.setCustomValidity('');
+      note.textContent = '';
+    });
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (!current() || busy || !Number.isInteger(revision)) return;
+      const websiteUrl = publicUrl(website.value, false);
+      const mapsUrl = publicUrl(maps.value, true);
+      website.setCustomValidity(websiteUrl === null ? 'Enter a public website URL beginning with https:// or http://.' : '');
+      maps.setCustomValidity(mapsUrl === null ? 'Paste the HTTPS link from Google Maps.' : '');
+      if (!form.reportValidity()) return;
+      setBusy(true);
+      note.textContent = 'Saving source links…';
+      try {
+        const { data, error } = await rpc({ p_website_url: websiteUrl, p_maps_url: mapsUrl, p_revision: revision });
+        if (!current()) return;
+        if (error) throw error;
+        showSaved(data);
+        note.textContent = 'Source links saved.';
+      } catch (error) {
+        if (current()) note.textContent = error?.code === '40001'
+          ? 'Someone changed these links. Copy any edits you want to keep, then reload.'
+          : 'Couldn’t save source links. Check the URLs and try again.';
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    setBusy(true);
+    note.textContent = 'Loading source links…';
+    try {
+      const { data, error } = await rpc();
+      if (!current()) return;
+      if (error) throw error;
+      showSaved(data);
+      note.textContent = '';
+      setBusy(false);
+    } catch {
+      if (current()) note.textContent = 'Couldn’t load source links. Reload Clinic profile to try again.';
+    }
+  }
+
   async function loadApprovedClinicFacts() {
     const locationId = byId('clinic-location').value;
     if (!locationId || !canManageClinic || !state.session) return;
@@ -1758,8 +1867,10 @@
         }
         finally { button.disabled = false; approval.disabled = false; }
       };
+      const sourceSettings = document.createElement('section');
       const bookingSettings = document.createElement('section');
-      host.replaceChildren(form, bookingSettings);
+      host.replaceChildren(form, sourceSettings, bookingSettings);
+      void loadClinicFactSources(sourceSettings, locationId, current);
       if (data?.profileApprovedAt) factsStatus('Approved', 'ready');
       else factsStatus('Needs review', 'pending');
       void loadMessengerAutoBookingSettings(bookingSettings, locationId, current, () => approved);
