@@ -139,6 +139,10 @@ try {
   await waitFor(()=>row(change.event_key)?.textContent.includes('Time updated in Eden Calendar.'));
   assert.equal(badge(change.event_key).textContent, 'Rescheduled');
   assert.equal(badge(change.event_key).dataset.status, 'confirmed');
+  const messageReview = row(change.event_key).querySelector('.clinic-reschedule-message');
+  assert.equal(messageReview.open, true);
+  assert.match(messageReview.querySelector('p').textContent, /rescheduled to.*2:00 PM/i);
+  assert.equal(messageReview.querySelector('button').textContent, 'Copy Messenger confirmation');
   assert.equal(row(rescheduledBooking.event_key), null);
   win.document.querySelector('#clinic-daily [data-filter="attention"]').click();
   assert.equal(row(change.event_key), null);

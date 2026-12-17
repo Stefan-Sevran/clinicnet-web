@@ -2860,6 +2860,8 @@
     const href = messengerLink?.href || '';
     const timeUntil = Date.parse(latest.appointment_at) - Date.now();
     const reminderDue = timeUntil > 0 && timeUntil <= 48 * 60 * 60 * 1000;
+    const reviewReschedule = Boolean(messengerLink && timeUntil > 0 && latest.recorded_action === 'rescheduled' &&
+      latest.actor_user_id !== null);
     const version = Date.parse(latest.created_at);
     const reference = /^[a-f0-9]{64}$/.test(event.event_key) && Number.isFinite(version)
       ? event.event_key.slice(0, 12) + '-' + version : '';
@@ -2875,7 +2877,7 @@
     const feedbackDue = Boolean(reference && !privateFeedback && Date.parse(visit?.appointment_at) === Date.parse(latest.appointment_at) &&
       completedAgo >= 2 * 3600000 && completedAgo <= 7 * 86400000);
     const stateKey = [latest.appointment_at, href, reference, reminderDue, timeUntil > 86400000,
-      plansToAttend, checkinStatus, privateFeedback, feedbackDue].join('|');
+      plansToAttend, checkinStatus, privateFeedback, feedbackDue, reviewReschedule].join('|');
     if (previousPanel?.dataset.stateKey === stateKey) {
       return previousPanel;
     }
@@ -2946,7 +2948,22 @@
       status.textContent = text;
       panel.append(status);
     }
-    panel.append(actions, feedback, draft);
+    panel.append(actions);
+    if (reviewReschedule) {
+      const review = document.createElement('details');
+      review.className = 'clinic-inbox-detail clinic-reschedule-message';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Review Messenger confirmation';
+      const body = 'Your ' + (service ? service + ' appointment' : 'appointment') +
+        ' has been rescheduled to ' + time + '. See you then! 🙂';
+      const preview = document.createElement('p');
+      preview.textContent = body;
+      const help = document.createElement('small');
+      help.textContent = 'If the patient still needs an update, copy this confirmation and send it in Messenger.';
+      review.append(summary, preview, help, copyMessage('Copy Messenger confirmation', body));
+      panel.append(review);
+    }
+    panel.append(feedback, draft);
     return panel;
   }
 
@@ -3448,7 +3465,9 @@
     }
     if (!card) return false;
     const confirmation = showConfirmation && card.querySelector('.clinic-messenger-confirmation');
-    const target = confirmation ? confirmation.querySelector('button') : card;
+    const review = showConfirmation === 'reschedule' && confirmation?.querySelector('.clinic-reschedule-message');
+    if (review) review.open = true;
+    const target = review ? review.querySelector('summary') : confirmation?.querySelector?.('button') || card;
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'nearest' });
     return true;
@@ -4278,9 +4297,10 @@
           booked: 'Appointment booked.', rescheduled: 'Appointment time updated.',
           cancelled: 'Booking cancelled.', restored: 'Booking restored.'
         }[action], 'success');
+        const confirmation = event.channel === 'facebook_messenger' && (action === 'rescheduled' ? 'reschedule' : true);
         if (workspaceView !== 'daily' ||
-            (linkedRequestKey && openBookedActivity(linkedRequestKey, false, 'all')) ||
-            (!cancelling && openBookedActivity(event.event_key, event.channel === 'facebook_messenger'))) return;
+            (linkedRequestKey && openBookedActivity(linkedRequestKey, cancelling ? false : confirmation, 'all')) ||
+            (!cancelling && openBookedActivity(event.event_key, confirmation))) return;
         inboxFilters.find(button => button.dataset.filter === inboxFilter)?.focus();
       } catch {
         errorLine.textContent = saved ? 'The change was saved. Refresh Daily Action to see it.' :
