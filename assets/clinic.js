@@ -1582,9 +1582,9 @@
       const form = document.createElement('form');
       form.className = 'clinic-form clinic-approved-facts-form';
       form.innerHTML = `<div class="clinic-setup-title"><h2>Clinic facts</h2><small>Messenger</small></div>
-        <label>Services<textarea name="services" required maxlength="900" aria-describedby="clinic-facts-services-count"></textarea>
+        <label>Services<textarea name="services" required maxlength="900" aria-describedby="clinic-facts-services-count" placeholder="Dental cleaning: ₱1,500&#10;Dental consultation: ₱800"></textarea>
           <span class="clinic-facts-count" id="clinic-facts-services-count"></span></label>
-        <p class="clinic-facts-hint">Use one service per line, such as “Cleaning: ₱1,500”. Use Add a service for a name without a price. Keep patient details out.</p>
+        <p class="clinic-facts-hint">Use one service per line. Use Add a service for a name without a price. Keep patient details out.</p>
         <details class="clinic-add-service">
           <summary>Add a service</summary>
           <div class="clinic-service-fields">
@@ -1594,11 +1594,11 @@
           </div>
           <p role="status" data-add-status></p>
         </details>
-        <label>Opening hours<textarea name="hours" required maxlength="900" aria-describedby="clinic-facts-hours-count"></textarea>
+        <label>Opening hours<textarea name="hours" required maxlength="900" aria-describedby="clinic-facts-hours-count" placeholder="Mon–Fri, 9:00 a.m.–6:00 p.m. Sat, 9:00 a.m.–1:00 p.m. Closed Sundays."></textarea>
           <span class="clinic-facts-count" id="clinic-facts-hours-count"></span></label>
-        <label>Address<textarea name="address" required maxlength="900" aria-describedby="clinic-facts-address-count"></textarea>
+        <label>Address<textarea name="address" required maxlength="900" aria-describedby="clinic-facts-address-count" placeholder="2nd Floor, Example Medical Building, 123 Main Street, Cebu City. Elevator beside the lobby."></textarea>
           <span class="clinic-facts-count" id="clinic-facts-address-count"></span></label>
-        <label>Booking instructions<textarea name="bookingRules" required maxlength="900" aria-describedby="clinic-facts-bookingRules-count"></textarea>
+        <label>Booking instructions<textarea name="bookingRules" required maxlength="900" aria-describedby="clinic-facts-bookingRules-count" placeholder="New patients should arrive 15 minutes early. Please message us at least 24 hours ahead to cancel or reschedule."></textarea>
           <span class="clinic-facts-count" id="clinic-facts-bookingRules-count"></span></label>
         <label class="clinic-facts-confirm"><input name="approved" type="checkbox" required> I approve these facts for patient-facing use.</label>
         <div class="clinic-facts-save">
@@ -1847,6 +1847,7 @@
     byId('clinic-profile-booking').replaceChildren(overviewRow);
     const cancelEditing = form.querySelector('[data-clear]');
     let writing = false;
+    let readinessTimer;
     let settings = initial;
     let editing = null;
     const serviceHelp = form.querySelector('#clinic-booking-service-help');
@@ -1987,6 +1988,13 @@
         case 'ready':
           note.dataset.kind = 'success';
           note.textContent = `${name} is ready for automatic booking.`;
+          note.setAttribute('data-expiring', '');
+          readinessTimer = setTimeout(() => {
+            note.removeAttribute('data-expiring');
+            if (note.dataset.kind !== 'success') return;
+            delete note.dataset.kind;
+            note.textContent = '';
+          }, 5000);
           break;
         case 'no_eligible_hours':
           note.textContent = `Settings saved for ${name}. Check that the booking hours fit the appointment length and advance notice.`;
@@ -2014,6 +2022,8 @@
       const turningOff = changes.p_enabled === false;
       const result = turningOff ? listNote : note;
       const name = turningOff ? serviceLabel(optionsFromFacts().get(changes.p_service) || changes.p_service) : '';
+      clearTimeout(readinessTimer);
+      note.removeAttribute('data-expiring');
       for (const message of [note,listNote]) {
         delete message.dataset.kind;
         message.textContent = '';
@@ -2047,6 +2057,8 @@
     form.onsubmit = event => {
       event.preventDefault();
       if (!form.reportValidity() || !settings.edenCalendar) return;
+      clearTimeout(readinessTimer);
+      note.removeAttribute('data-expiring');
       delete note.dataset.kind;
       const service = editing?.service || (optionsFromFacts().has(fields.service.value) ? fields.service.value : '');
       const minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
@@ -2394,7 +2406,9 @@
     const bookingGuide = canManageClinic && messengerSetup?.calendarTest && !guided && messenger;
     const next = bookingGuide || canManageClinic && priority.map(status=>
       channelSteps.find(step=>step.link.dataset.connectionStatus===status)).find(Boolean);
-    byId('clinic-connect-next').hidden = !next;
+    const banner = byId('clinic-connect-next');
+    banner.hidden = !next;
+    delete banner.dataset.guided;
     if (!next) return;
     const [label, detail] = bookingGuide
       ? ['Open booking setup', 'Review your calendar and try a fictional appointment.']
@@ -2426,11 +2440,9 @@
     const plan = Array.isArray(saved?.plan) ? [...new Set(saved.plan.filter(channel => available.includes(channel)))] : [];
     const next = plan.includes(saved?.next) ? saved.next : plan[0];
     const trigger = byId('clinic-connect-next-action');
-    byId('clinic-connect-next').hidden = false;
-    byId('clinic-connect-next-title').textContent = 'Set up Eden';
-    byId('clinic-connect-next-detail').textContent = next
-      ? 'Continue with ' + journeyChannels[next].label + '.'
-      : 'Choose where you’d like Eden to help first.';
+    const banner = byId('clinic-connect-next');
+    banner.hidden = false;
+    banner.dataset.guided = 'true';
     trigger.textContent = next ? 'Resume setup' : 'Start guided setup';
     trigger.href = '#clinic-connect-next';
     trigger.onclick = event => {
@@ -2919,7 +2931,8 @@
         ' is on ' + time + '.' +
         (timeUntil > 86400000 ? ' If you need a different time, reply here and the clinic can help.' :
           ' If you can’t make it, please contact the clinic as soon as possible.');
-      actions.append(copyMessage('Copy reminder', reminder));
+      actions.classList.add('clinic-messenger-reminder-actions');
+      actions.append(copyMessage('Copy Messenger reminder', reminder));
     }
     if (feedbackDue) {
       actions.append(copyMessage('Copy feedback request',
@@ -3474,12 +3487,13 @@
     const now = Date.now();
     const today = dateLabel.format(now);
     const list = byId('clinic-today');
-    const scope = byId('clinic-today-date');
-    scope.textContent = today + ' · Appointments recorded in Eden';
+    const nextSlot = byId('clinic-today-next');
     const calendarTest = window.edenClinicPreview && messengerSetups.some(setup =>
       setup.locationId === locationId && setup.accountId === byId('clinic-account').value && setup.calendarTest);
-    renderDailyTimeFinder(scope, calendarTest ? locationId : null);
-    renderNativeCalendarButton(scope, locationId, calendarTest);
+    renderDailyTimeFinder(list, calendarTest ? locationId : null);
+    renderNativeCalendarButton(nextSlot, locationId, calendarTest);
+    nextSlot.replaceChildren();
+    list.replaceChildren();
 
     const appointments = dailyEvents.flatMap(event => {
       const latest = state.followups.get(event.event_key);
@@ -3497,12 +3511,11 @@
     byId('clinic-today-count').textContent = String(liveCount);
     byId('clinic-home-appointments').textContent = liveCount + (liveCount === 1 ? ' appointment today' : ' appointments today');
     if (!appointments.length) {
-      empty(list, 'No confirmed appointments recorded in Eden for today.');
+      empty(nextSlot, 'No confirmed appointments today.');
       return;
     }
     const next = appointments.find(item => !item.test && item.date >= now) ||
       (calendarTest && appointments.find(item => item.test && item.date >= now));
-    list.replaceChildren();
     for (const item of appointments) {
       const { event, date, test } = item;
       const row = document.createElement('button');
@@ -3519,7 +3532,7 @@
         .filter(Boolean).join(' · ');
       row.append(time, title);
       row.addEventListener('click', () => openBookedActivity(event.event_key, false, test ? 'all' : 'booked'));
-      list.append(row);
+      (item === next ? nextSlot : list).append(row);
     }
   }
 
@@ -3535,6 +3548,7 @@
       openNativeCalendar(button, locationId, accountId, userId, calendarTest);
     }, true);
     button.dataset.nativeCalendarButton = key;
+    button.classList.add('clinic-today-calendar');
     scope.after(button);
   }
 

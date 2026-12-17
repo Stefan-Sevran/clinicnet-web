@@ -488,7 +488,8 @@ body[data-page="clinic"] .ecn-site-header::before {
   font-weight: 650;
 }
 .clinic-event-status[data-status="confirmed"] { background: #e4f5ec; color: #176345; }
-.clinic-today .clinic-events { margin-top: 14px; }
+.clinic-today .clinic-events:not(:empty) { margin-top: 12px; }
+.clinic-today .clinic-events:empty { display: none; }
 #clinic-inbox-title { scroll-margin-top: 20px; }
 @media (min-width: 1050px) {
   .clinic-daily { grid-template-columns: minmax(0, 1fr) minmax(290px, 28%); }
@@ -607,12 +608,25 @@ body[data-page="clinic"] .ecn-site-header::before {
 }
 
 .clinic-messenger-confirmation .clinic-appointment-actions { align-items: center; }
+.clinic-messenger-confirmation .clinic-messenger-reminder-actions {
+  flex-direction: column;
+  align-items: flex-start;
+}
 
 .clinic-panel .clinic-today-booking {
   width: 100%;
   text-align: start;
 }
 .clinic-today-booking small { display: block; font-weight: 400; }
+.clinic-panel .clinic-today-calendar,
+.clinic-panel .clinic-today-booking[data-next="true"] {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 70px;
+}
+.clinic-today-primary { display: grid; gap: 8px; margin-block-start: 12px; }
+.clinic-today-primary:has(.clinic-today-booking[data-next]) { grid-auto-rows: 1fr; }
+.clinic-today .clinic-today-primary .clinic-events { margin: 0; }
 #clinic-inbox .clinic-event[tabindex="-1"]:focus {
   outline: 2px solid #4b7960;
   outline-offset: 2px;
@@ -717,6 +731,20 @@ body:has(#clinic-authenticated:not([hidden]) :is(#clinic-channel-setup:not([hidd
   margin-top: 1.15rem; padding: .85rem 1rem; border: 1px solid #ded2f0; border-radius: .8rem; background: #f7f2fc;
 }
 .clinic-connect-next a { justify-content: center; }
+.clinic-connect-next[data-guided] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.clinic-connect-next[data-guided] > div { display: none; }
+.clinic-connect-next[data-guided] .clinic-messenger-primary-link {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 64px;
+  border-radius: .8rem;
+  font-size: 1.05rem;
+  text-align: center;
+}
 .clinic-connect .clinic-channel-progress { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .75rem; }
 .clinic-connect .clinic-channel-progress li { display: grid; }
 .clinic-connect .clinic-channel-progress li::after { content: none; }
@@ -1123,6 +1151,12 @@ body[data-page="clinic"]:has(:is(#clinic-daily, #clinic-revenue-view):not([hidde
   font-variant-numeric: tabular-nums;
 }
 .clinic-facts-count[data-near-limit] { color: #7a4d16; }
+.clinic-approved-facts-form textarea::placeholder {
+  color: #777283;
+  opacity: 1;
+  font-weight: 400;
+}
+.clinic-approved-facts-form textarea:focus::placeholder { opacity: 0; }
 .clinic-approved-facts-form .clinic-facts-confirm { display: flex; align-items: center; column-gap: .6rem; }
 .clinic-facts-confirm input { width: 1rem; min-height: 1rem; }
 .clinic-approved-facts-form button { justify-self: start; }
@@ -1137,9 +1171,10 @@ body[data-page="clinic"]:has(:is(#clinic-daily, #clinic-revenue-view):not([hidde
 .clinic-panel .clinic-facts-save .clinic-save-status { margin: 0; font-size: .85rem; }
 .clinic-panel .clinic-facts-save .clinic-save-status[data-kind="success"] { font-weight: 500; }
 @media (prefers-reduced-motion: no-preference) {
-  .clinic-facts-save .clinic-save-status[data-kind="success"] { animation: clinic-facts-saved 5s both; }
+  .clinic-facts-save .clinic-save-status[data-kind="success"],
+  .clinic-auto-booking .clinic-save-status[data-expiring][data-kind="success"] { animation: clinic-save-confirmation 5s both; }
 }
-@keyframes clinic-facts-saved {
+@keyframes clinic-save-confirmation {
   0%, 100% { opacity: 0; }
   4%, 90% { opacity: 1; }
 }
