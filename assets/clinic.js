@@ -46,6 +46,7 @@
   let importedLocation;
   let messengerSetupAvailable = false;
   let messengerOnboardingCheckAvailable = false;
+  const autoStartedMessengerChecks = new Set();
   let commentPilotPublishAvailable = false;
   let legacyMessengerConnect = null;
   let messengerSetups = [];
@@ -568,10 +569,16 @@
     const checksParent = activeStep === 4 ? byId('clinic-messenger-launch-step') : steps[2];
     if (checks.parentElement !== checksParent) checksParent.append(checks);
     checks.hidden = !messengerOnboardingCheckAvailable || !ready;
-    if (checks.dataset.location !== setup.locationId) {
-      checks.dataset.location = setup.locationId;
+    const checkRevision = setup.locationId + ':' + (setup.facts?.profileApprovedAt || '');
+    if (checks.dataset.revision !== checkRevision) {
+      checks.dataset.revision = checkRevision;
       byId('clinic-messenger-check-status').textContent = '';
       byId('clinic-messenger-check-results').replaceChildren();
+    }
+    if (!checks.hidden && selfService && !connected && setup.facts?.profileApprovedAt &&
+        !autoStartedMessengerChecks.has(checkRevision) && !byId('clinic-messenger-run-check').disabled) {
+      autoStartedMessengerChecks.add(checkRevision);
+      void runMessengerOnboardingCheck();
     }
     if (messengerStepList.dataset.selfService !== String(selfService)) {
       messengerStepList.dataset.selfService = String(selfService);
@@ -921,17 +928,22 @@
   }
   byId('clinic-messenger-start-test').addEventListener('click', startSetupTest);
   byId('clinic-messenger-restart-test').addEventListener('click', startSetupTest);
-  byId('clinic-messenger-run-check').addEventListener('click', async event => {
-    const button = event.currentTarget;
+  async function runMessengerOnboardingCheck() {
+    const button = byId('clinic-messenger-run-check');
     const setup = selectedMessengerGuide();
     if (!setup || button.disabled) return;
     const { accountId, locationId } = setup;
     const userId = state.session?.user?.id;
-    const current = () => selectedMessengerGuide()?.locationId === locationId && state.session?.user?.id === userId;
+    const approval = setup.facts?.profileApprovedAt;
+    const current = () => {
+      const selected = selectedMessengerGuide();
+      return selected?.locationId === locationId && selected.facts?.profileApprovedAt === approval &&
+        state.session?.user?.id === userId;
+    };
     const status = byId('clinic-messenger-check-status');
     const results = byId('clinic-messenger-check-results');
     button.disabled = true;
-    status.textContent = 'Checking clinic facts and simulated bookings…';
+    status.textContent = 'Checking clinic facts and the appointment lifecycle…';
     results.replaceChildren();
     try {
       const report = await request('/clinic/messenger/onboarding-check', {
@@ -949,15 +961,17 @@
         results.append(row);
       }
       status.textContent = report.checks.every(check => check.passed)
-        ? 'Simulation passed. Use the private Messenger test to verify delivery.'
-        : 'Some checks need review. Use the results below and verify delivery with a private Messenger test.';
+        ? 'Simulation ready. Use the private Messenger test to verify delivery.'
+        : 'Needs attention. Review the results below, then verify delivery with a private Messenger test.';
     } catch (error) {
       if (current()) status.textContent = error.status === 409 ? 'Approve the Clinic Facts before running checks.' :
         error.status === 429 ? 'A check is already running. Try again shortly.' : 'Couldn’t run the checks. Try again.';
     } finally {
       button.disabled = false;
+      if (!current()) renderMessengerGuide();
     }
-  });
+  }
+  byId('clinic-messenger-run-check').addEventListener('click', runMessengerOnboardingCheck);
   async function copySetupMessage() {
     const attempt = setupTest;
     if (!attempt?.message || attempt.expiresAt <= Date.now()) {
