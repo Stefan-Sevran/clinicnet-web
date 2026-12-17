@@ -33,7 +33,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script defer src="/assets/clinic-rescue.js?v=visit-review-clarity-1"></script>
 <script defer src="/assets/clinic-operations.js?v=3"></script>
-<script defer src="/assets/clinic.js?v=clinic-review-sources-2"></script>
+<script defer src="/assets/clinic.js?v=messenger-onboarding-check-1"></script>
 </head><body data-page="clinic" data-header="visible" data-footer="visible">
 <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="ecn-site-header">
@@ -226,6 +226,11 @@ fetchpriority="high"
           </li>
           <li>
             <h3>Test your Messenger reply</h3>
+            <section id="clinic-messenger-onboarding-check" hidden>
+              <button id="clinic-messenger-run-check" type="button" class="clinic-secondary">Run automated checks</button>
+              <p id="clinic-messenger-check-status" role="status"></p>
+              <ul id="clinic-messenger-check-results"></ul>
+            </section>
             <p id="clinic-messenger-test-help" role="status" tabindex="-1"></p>
             <div id="clinic-messenger-test-actions" class="clinic-messenger-actions">
               <button id="clinic-messenger-start-test" type="button" hidden>Prepare a test message</button>

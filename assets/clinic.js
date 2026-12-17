@@ -45,6 +45,7 @@
   let ownerSetup = receiveOwnerSetup();
   let importedLocation;
   let messengerSetupAvailable = false;
+  let messengerOnboardingCheckAvailable = false;
   let commentPilotPublishAvailable = false;
   let legacyMessengerConnect = null;
   let messengerSetups = [];
@@ -563,6 +564,15 @@
     const test = ready ? receivedSetupTest() : null;
     const waiting = Boolean(ready && setupTest && !test && (!setupTest.expiresAt || setupTest.expiresAt > Date.now()));
     const activeStep = selfService ? (waiting && !connected ? 3 : messengerOnboardingStep(setup)) : 0;
+    const checks = byId('clinic-messenger-onboarding-check');
+    const checksParent = activeStep === 4 ? byId('clinic-messenger-launch-step') : steps[2];
+    if (checks.parentElement !== checksParent) checksParent.append(checks);
+    checks.hidden = !messengerOnboardingCheckAvailable || !ready;
+    if (checks.dataset.location !== setup.locationId) {
+      checks.dataset.location = setup.locationId;
+      byId('clinic-messenger-check-status').textContent = '';
+      byId('clinic-messenger-check-results').replaceChildren();
+    }
     if (messengerStepList.dataset.selfService !== String(selfService)) {
       messengerStepList.dataset.selfService = String(selfService);
       const launchStep = byId('clinic-messenger-launch-step');
@@ -911,6 +921,43 @@
   }
   byId('clinic-messenger-start-test').addEventListener('click', startSetupTest);
   byId('clinic-messenger-restart-test').addEventListener('click', startSetupTest);
+  byId('clinic-messenger-run-check').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const setup = selectedMessengerGuide();
+    if (!setup || button.disabled) return;
+    const { accountId, locationId } = setup;
+    const userId = state.session?.user?.id;
+    const current = () => selectedMessengerGuide()?.locationId === locationId && state.session?.user?.id === userId;
+    const status = byId('clinic-messenger-check-status');
+    const results = byId('clinic-messenger-check-results');
+    button.disabled = true;
+    status.textContent = 'Checking clinic facts and simulated bookings…';
+    results.replaceChildren();
+    try {
+      const report = await request('/clinic/messenger/onboarding-check', {
+        method: 'POST', body: JSON.stringify({ accountId: accountId || byId('clinic-account').value, locationId })
+      });
+      if (!current()) return;
+      for (const check of report.checks) {
+        const row = document.createElement('li');
+        row.textContent = (check.passed ? 'Passed · ' : 'Review · ') + check.label;
+        if (!check.passed && check.reply) {
+          const reply = document.createElement('p');
+          reply.textContent = check.reply;
+          row.append(reply);
+        }
+        results.append(row);
+      }
+      status.textContent = report.checks.every(check => check.passed)
+        ? 'Simulation passed. Use the private Messenger test to verify delivery.'
+        : 'Some checks need review. Use the results below and verify delivery with a private Messenger test.';
+    } catch (error) {
+      if (current()) status.textContent = error.status === 409 ? 'Approve the Clinic Facts before running checks.' :
+        error.status === 429 ? 'A check is already running. Try again shortly.' : 'Couldn’t run the checks. Try again.';
+    } finally {
+      button.disabled = false;
+    }
+  });
   async function copySetupMessage() {
     const attempt = setupTest;
     if (!attempt?.message || attempt.expiresAt <= Date.now()) {
@@ -6039,6 +6086,7 @@
         staffMessengerConfirmationAvailable = config.staffMessengerConfirmationAvailable === true;
         clinicFactReviewAvailable = config.clinicFactReviewAvailable === true;
         messengerSetupAvailable = config.messengerSetupAvailable === true;
+        messengerOnboardingCheckAvailable = config.messengerOnboardingCheckAvailable === true;
         commentPilotPublishAvailable = config.commentPilotPublishAvailable === true;
         legacyMessengerConnect = config.messengerConnect;
         state.client ||= window.supabase.createClient(config.supabaseUrl, config.publishableKey);
