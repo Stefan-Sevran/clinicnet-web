@@ -33,7 +33,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script defer src="/assets/clinic-rescue.js?v=visit-review-clarity-1"></script>
 <script defer src="/assets/clinic-operations.js?v=3"></script>
-<script defer src="/assets/clinic.js?v=messenger-onboarding-check-2"></script>
+<script defer src="/assets/clinic.js?v=clinic-facts-draft-1"></script>
 </head><body data-page="clinic" data-header="visible" data-footer="visible">
 <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="ecn-site-header">
@@ -181,6 +181,7 @@ fetchpriority="high"
             <p id="clinic-messenger-facts-help">Use the information you already give to patients. Eden uses these details when it replies on Messenger.</p>
             <div class="clinic-messenger-actions">
               <button id="clinic-messenger-edit-facts" type="button" aria-controls="clinic-messenger-facts" aria-expanded="false" class="clinic-secondary" hidden>Review Messenger setup details</button>
+              <button id="clinic-messenger-find-facts" type="button" class="clinic-secondary" hidden>Find clinic facts from public sources</button>
             </div>
             <form id="clinic-messenger-facts" class="clinic-form clinic-messenger-facts" hidden>
               <label>Services and prices <textarea name="services" maxlength="900" required placeholder="e.g. Dental cleaning from ₱1,500. Staff confirm all other prices."></textarea></label>
@@ -238,7 +239,7 @@ fetchpriority="high"
               <button id="clinic-messenger-check-test" type="button" hidden>Check for reply</button>
             </div>
             <details id="clinic-messenger-test-result" class="clinic-messenger-recovery" hidden>
-              <summary>Latest test result</summary>
+              <summary>Latest private Messenger test</summary>
               <p></p>
             </details>
             <p id="clinic-messenger-test-page-fallback" hidden>Open the clinic’s <a id="clinic-messenger-find-page" target="_blank" rel="noopener noreferrer">Facebook Page</a> and select <strong>Message</strong> to open the private chat.</p>

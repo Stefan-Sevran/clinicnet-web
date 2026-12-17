@@ -536,6 +536,7 @@
       return;
     }
     const factsReady = hasMessengerFacts(setup.facts);
+    show('clinic-messenger-find-facts', clinicFactReviewAvailable && canManageClinic && !factsReady);
     const newLocation = guideLocation !== setup.locationId;
     const draft = ownerSetupFor(setup);
     if (newLocation || resetFacts) {
@@ -748,6 +749,11 @@
     } catch (error) {
       if (isCurrentLocation()) messengerGuideStatus(error.message, 'error');
     } finally { fields.forEach(field => { field.disabled = false; }); }
+  });
+
+  byId('clinic-messenger-find-facts').addEventListener('click', () => {
+    switchWorkspaceView('profile', true);
+    byId('clinic-profile-title').focus();
   });
 
   byId('clinic-messenger-use-import').addEventListener('click', () => {
@@ -1616,14 +1622,55 @@
     return options;
   }
 
-  async function loadClinicFactSources(host, locationId, current) {
+  function clinicFactDraftChanges(findings, fields) {
+    const changes = [];
+    const skipped = [];
+    for (const [field, input] of fields) {
+      const values = [...new Set(findings.filter(finding => finding.field === field)
+        .map(finding => finding.value.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+      if (!values.length) continue;
+      const before = input.value;
+      let value;
+      if (field === 'address' || field === 'hours') {
+        if (values.length !== 1) {
+          skipped.push({ field, reason: 'Choose one cited option.' });
+          continue;
+        }
+        value = values[0];
+      } else {
+        const existing = new Set(before.split(/\r?\n/).map(line => line.trim().toLowerCase()));
+        const additions = [];
+        const serviceNames = field === 'services' ? clinicServiceOptions(before) : null;
+        for (const detail of values) {
+          const line = serviceNames ? ('• ' + detail.replace(/^[•*–-]\s+|[.!]$/g, '')) : detail;
+          if (existing.has(line.toLowerCase())) continue;
+          if (serviceNames) {
+            const names = [...clinicServiceOptions(line)];
+            if (names.length !== 1 || serviceNames.has(names[0][0])) continue;
+            serviceNames.set(...names[0]);
+          }
+          additions.push(line);
+          existing.add(line.toLowerCase());
+        }
+        value = additions.length ? [before.trimEnd(), ...additions].filter(Boolean).join('\n') : before;
+      }
+      if (value.length > input.maxLength) {
+        skipped.push({ field, reason: 'The draft would exceed the character limit.' });
+      } else if (value !== before) {
+        changes.push({ field, input, before, value });
+      }
+    }
+    return { changes, skipped };
+  }
+
+  async function loadClinicFactSources(host, locationId, current, draftForm) {
     const rpc = (params = {}) => timedRead(state.client.rpc('workspace_clinic_fact_sources', {
       p_location: locationId, ...params
     }));
     const form = document.createElement('form');
     form.className = 'clinic-form';
     form.innerHTML = `<h3>Sources for review</h3>
-      <p>Use these links to check clinic details before approving them.</p>
+      <p>Check public sources and choose which cited details to use in your draft.</p>
       <label>Clinic website (optional)
         <input name="websiteUrl" type="url" maxlength="2048" placeholder="https://your-clinic.com">
       </label>
@@ -1649,6 +1696,8 @@
     const check = form.querySelector('[data-check-sources]');
     const reviewStatus = form.querySelector('[data-review-status]');
     const results = form.querySelector('[data-review-results]');
+    const draftFields = new Map(['services', 'hours', 'address', 'bookingRules']
+      .map(field => [field, draftForm.elements[field]]));
     review.hidden = !clinicFactReviewAvailable;
     host.replaceChildren(form);
     let revision;
@@ -1681,6 +1730,10 @@
       const order = ['differs', 'needs_review', 'public_only', 'agrees'];
       const findings = [...data.findings].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
       const section = document.createElement('section');
+      const choices = [];
+      const draftStatus = document.createElement('p');
+      draftStatus.className = 'clinic-save-status';
+      draftStatus.setAttribute('role', 'status');
       function addText(parent, tag, value) {
         const element = document.createElement(tag);
         element.textContent = value;
@@ -1706,12 +1759,78 @@
           link.href = url;
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
+          const target = draftFields.get(finding.field);
+          if (target && finding.status !== 'agrees') {
+            const label = document.createElement('label');
+            const option = document.createElement('input');
+            option.type = 'checkbox';
+            option.setAttribute('aria-label', 'Use in ' + fieldNames[finding.field] + ' draft · ' + finding.value);
+            const replace = ['address', 'hours'].includes(finding.field);
+            const unique = !replace || findings.filter(item => item.field === finding.field)
+              .every(item => item.value.trim() === finding.value.trim());
+            option.checked = finding.status === 'public_only' && !target.value.trim() && unique;
+            label.append(option, document.createTextNode(replace && target.value.trim()
+              ? ' Replace the ' + fieldNames[finding.field].toLowerCase() + ' in the draft'
+              : ' Use this detail in the draft'));
+            details.append(label);
+            choices.push({ option, finding });
+          }
         }
         section.append(details);
       }
       if (data.missingFields.length) {
         addText(section, 'p', 'No public evidence verified for ' +
           data.missingFields.map(field => fieldNames[field]).join(', ') + '.');
+      }
+      if (choices.length) {
+        const actions = document.createElement('div');
+        actions.className = 'clinic-appointment-actions';
+        const apply = addText(actions, 'button', 'Use selected details in draft');
+        const editDraft = addText(actions, 'button', 'Edit draft');
+        const undo = addText(actions, 'button', 'Undo draft fill');
+        for (const button of [apply, editDraft, undo]) {
+          button.type = 'button';
+          button.className = 'clinic-secondary';
+        }
+        editDraft.hidden = undo.hidden = true;
+        let applied = [];
+        const selected = () => choices.filter(({ option }) => option.checked).map(({ finding }) => finding);
+        const updateApply = () => { apply.disabled = !selected().length; };
+        for (const { option } of choices) option.addEventListener('change', updateApply);
+        updateApply();
+        const updateDraft = () => {
+          draftForm.elements.approved.checked = false;
+          draftForm.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        apply.onclick = () => {
+          if (!current() || draftForm.elements.approved.disabled) return;
+          const { changes, skipped } = clinicFactDraftChanges(selected(), draftFields);
+          for (const change of changes) change.input.value = change.value;
+          if (changes.length) {
+            applied = changes;
+            editDraft.hidden = undo.hidden = false;
+            updateDraft();
+          }
+          draftStatus.textContent = [
+            changes.length ? 'Draft updated. Review the edited fields before approving and saving.'
+              : 'No new details were added to the draft.',
+            ...skipped.map(({ field, reason }) => fieldNames[field] + ' · ' + reason)
+          ].join(' ');
+        };
+        editDraft.onclick = () => {
+          if (current()) applied[0]?.input.focus();
+        };
+        undo.onclick = () => {
+          if (!current() || draftForm.elements.approved.disabled) return;
+          const untouched = applied.filter(change => change.input.value === change.value);
+          for (const change of untouched) change.input.value = change.before;
+          if (untouched.length) updateDraft();
+          draftStatus.textContent = untouched.length === applied.length ? 'Last draft fill undone.' :
+            'Later edits were kept.';
+          applied = [];
+          editDraft.hidden = undo.hidden = true;
+        };
+        sources.after(actions, draftStatus);
       }
       results.replaceChildren(section);
       reviewStatus.textContent = findings.length ? 'Review ready. Your saved facts are unchanged.' :
@@ -1787,7 +1906,8 @@
       save.disabled = website.disabled = maps.disabled = value;
       updateCheck();
     }
-    form.addEventListener('input', () => {
+    form.addEventListener('input', event => {
+      if (event.target !== website && event.target !== maps) return;
       website.setCustomValidity('');
       maps.setCustomValidity('');
       note.textContent = '';
@@ -2040,8 +2160,10 @@
       };
       const sourceSettings = document.createElement('section');
       const bookingSettings = document.createElement('section');
-      host.replaceChildren(form, sourceSettings, bookingSettings);
-      void loadClinicFactSources(sourceSettings, locationId, current);
+      const sections = clinicFactReviewAvailable && !fields.some(area => area.value.trim())
+        ? [sourceSettings, form, bookingSettings] : [form, sourceSettings, bookingSettings];
+      host.replaceChildren(...sections);
+      void loadClinicFactSources(sourceSettings, locationId, current, form);
       if (data?.profileApprovedAt) factsStatus('Approved', 'ready');
       else factsStatus('Needs review', 'pending');
       void loadMessengerAutoBookingSettings(bookingSettings, locationId, current, () => approved);
