@@ -86,14 +86,50 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
 .clinic-auto-booking > :is(form, button) { margin-block-start: 16px; }
 .clinic-auto-booking [hidden] { display: none !important; }
 .clinic-auto-booking .clinic-form fieldset { margin-block: 14px; }
-.clinic-auto-booking .clinic-booking-days label {
-  display: inline-flex;
-  min-height: 44px;
-  padding: 6px 10px;
-  border: 1px solid #e7def4;
-  border-radius: 8px;
+.clinic-auto-booking .clinic-booking-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0;
+  margin: .5rem 0 .35rem;
+  border: 1px solid var(--eden-workspace-border, #e7def4);
+  border-radius: .6rem;
+  overflow: hidden;
 }
-.clinic-auto-booking .clinic-booking-days input { margin: 0; padding: 0; }
+.clinic-auto-booking .clinic-booking-days label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: .3rem 0;
+  background: #fff;
+  font-size: .875rem;
+  cursor: pointer;
+}
+.clinic-auto-booking .clinic-booking-days label + label {
+  border-inline-start: 1px solid var(--eden-workspace-border, #e7def4);
+}
+.clinic-auto-booking .clinic-booking-days label:hover {
+  background: var(--eden-workspace-soft, #f1ebfa);
+  color: var(--eden-workspace-accent, #5339c8);
+}
+.clinic-auto-booking .clinic-booking-days label:has(input:checked) {
+  background: var(--eden-workspace-soft, #f1ebfa);
+  color: var(--eden-workspace-accent, #5339c8);
+  font-weight: 750;
+  box-shadow: inset 0 -2px var(--eden-workspace-accent, #5339c8);
+}
+.clinic-auto-booking .clinic-booking-days label:has(input:focus-visible) {
+  outline: 2px solid var(--eden-workspace-accent, #5339c8);
+  outline-offset: -3px;
+}
+.clinic-auto-booking .clinic-booking-days input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: 0;
+  opacity: 0;
+}
+.clinic-auto-booking .clinic-booking-days-count { margin: 0 0 .75rem; }
 .clinic-auto-booking-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .clinic-auto-booking-rules { list-style: none; padding: 0; margin-block: 14px; }
 .clinic-auto-booking-rules:empty { display: none; }

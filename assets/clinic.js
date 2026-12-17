@@ -2282,13 +2282,20 @@
       window.className = 'clinic-booking-window';
       window.innerHTML = `<legend>Days patients can book</legend>
         <div class="clinic-booking-days">
-          ${week.map((day, index) => `<label><input type="checkbox" name="weekdays" value="${index}">${day}</label>`).join('')}
+          ${[1, 2, 3, 4, 5, 6, 0].map(day => `<label><input type="checkbox" name="weekdays" value="${day}">${week[day]}</label>`).join('')}
         </div>
+        <p class="clinic-booking-days-count clinic-facts-hint" data-day-count></p>
         <div class="clinic-booking-fields">
           <label>From <input name="opens" type="time" required></label>
           <label>Until <input name="closes" type="time" required></label>
         </div>`;
       for (const box of window.querySelectorAll('[name="weekdays"]')) box.checked = days.includes(Number(box.value));
+      const updateDayCount = () => {
+        const count = window.querySelectorAll('[name="weekdays"]:checked').length;
+        window.querySelector('[data-day-count]').textContent = count === 1 ? '1 day selected' : count + ' days selected';
+      };
+      window.querySelector('.clinic-booking-days').addEventListener('change', updateDayCount);
+      updateDayCount();
       window.querySelector('[name="opens"]').value = opens.slice(0,5);
       window.querySelector('[name="closes"]').value = closes.slice(0,5);
       if (windowList.children.length) {
@@ -2469,7 +2476,7 @@
       const minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
       const duration = Number(fields.duration.value);
       const windows = [...windowList.children].map(window => ({
-        days:[...window.querySelectorAll('[name="weekdays"]:checked')].map(box => Number(box.value)),
+        days:[...window.querySelectorAll('[name="weekdays"]:checked')].map(box => Number(box.value)).sort((a, b) => a - b),
         opens:window.querySelector('[name="opens"]').value,
         closes:window.querySelector('[name="closes"]').value
       }));
