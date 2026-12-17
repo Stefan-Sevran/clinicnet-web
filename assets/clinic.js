@@ -145,6 +145,7 @@
   let isClinicOwner = false;
   let acceptingInvite;
   let staffEmailAvailable = false;
+  let staffMessengerConfirmationAvailable = false;
   let backgroundRefresh = false;
   let lastInboxPoll = 0;
   let alertScope;
@@ -2907,8 +2908,9 @@
       actions.append(messengerLink);
     }
 
-    function copyMessage(label, body) {
+    function copyMessage(label, message) {
       return channelButton(label, async button => {
+        const body = typeof message === 'function' ? message() : message;
         if (button.disabled) return;
         button.disabled = true;
         feedback.textContent = '';
@@ -2960,7 +2962,69 @@
       preview.textContent = body;
       const help = document.createElement('small');
       help.textContent = 'If the patient still needs an update, copy this confirmation and send it in Messenger.';
-      review.append(summary, preview, help, copyMessage('Copy Messenger confirmation', body));
+      if (staffMessengerConfirmationAvailable && reference) {
+        const path = '/clinic/messenger/reschedule-confirmation';
+        const scope = {
+          accountId: event.account_id, locationId: event.location_id,
+          eventKey: event.event_key, revision: latest.created_at
+        };
+        const editor = document.createElement('textarea');
+        editor.rows = 3;
+        editor.maxLength = 1000;
+        editor.value = body;
+        editor.setAttribute('aria-label', 'Reschedule confirmation message');
+        const controls = document.createElement('div');
+        controls.className = 'clinic-appointment-actions';
+        help.setAttribute('role', 'status');
+        const copy = copyMessage('Copy Messenger confirmation', () => editor.value.trim() || body);
+        const send = channelButton('Send in Messenger', async () => {
+          if (send.disabled || !editor.value.trim()) return;
+          update('sending');
+          try {
+            const result = await request(path, {
+              method: 'POST', body: JSON.stringify({ ...scope, text: editor.value.trim() })
+            });
+            update(result.status);
+          } catch {
+            update('needs_review');
+          }
+        });
+        const messages = {
+          loading: 'Checking Messenger availability…',
+          ready: 'Review or edit the message before sending.',
+          sending: 'Sending in Messenger…',
+          sent: 'Sent in Messenger.',
+          unavailable: 'Send from Messenger using the conversation link.',
+          skipped: 'The message wasn’t sent. Check the appointment and Messenger conversation.',
+          changed: 'This booking has changed. Refresh Daily Action before sending.',
+          claimed: 'A send is in progress. Check the Messenger conversation before sending another message.',
+          needs_review: 'Eden couldn’t verify delivery. Check the Messenger conversation before sending again.'
+        };
+        let delivery = 'loading';
+        function update(next) {
+          delivery = next;
+          help.textContent = messages[next] || messages.unavailable;
+          send.disabled = next !== 'ready' || !editor.value.trim();
+          send.hidden = !['ready', 'sending', 'loading'].includes(next);
+          editor.readOnly = ['sending', 'sent', 'changed', 'claimed'].includes(next);
+          copy.hidden = ['sending', 'sent', 'changed'].includes(next);
+        }
+        editor.addEventListener('input', () => { send.disabled = delivery !== 'ready' || !editor.value.trim(); });
+        update('loading');
+        review.addEventListener('toggle', async () => {
+          if (!review.open || !['loading', 'claimed'].includes(delivery)) return;
+          try {
+            const result = await request(path + '?' + new URLSearchParams(scope));
+            update(result.status);
+          } catch {
+            update('unavailable');
+          }
+        });
+        controls.append(send, copy);
+        review.append(summary, editor, help, controls);
+      } else {
+        review.append(summary, preview, help, copyMessage('Copy Messenger confirmation', body));
+      }
       panel.append(review);
     }
     panel.append(feedback, draft);
@@ -5751,6 +5815,7 @@
         if (!config.supabaseUrl || !config.publishableKey) throw Error('Clinic sign-in is not activated yet. Please check back soon.');
         if (!window.supabase?.createClient) throw Error('Sign-in could not load. Please refresh the page.');
         staffEmailAvailable = config.staffEmailAvailable === true;
+        staffMessengerConfirmationAvailable = config.staffMessengerConfirmationAvailable === true;
         messengerSetupAvailable = config.messengerSetupAvailable === true;
         commentPilotPublishAvailable = config.commentPilotPublishAvailable === true;
         legacyMessengerConnect = config.messengerConnect;
