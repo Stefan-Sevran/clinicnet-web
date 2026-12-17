@@ -146,6 +146,7 @@
   let acceptingInvite;
   let staffEmailAvailable = false;
   let staffMessengerConfirmationAvailable = false;
+  let clinicFactReviewAvailable = false;
   let backgroundRefresh = false;
   let lastInboxPoll = 0;
   let alertScope;
@@ -1572,15 +1573,119 @@
         <button type="submit">Save source links</button>
         <p class="clinic-save-status" role="status"></p>
       </div>
-      <div class="clinic-appointment-actions" data-source-links></div>`;
+      <div class="clinic-appointment-actions" data-source-links></div>
+      <div data-source-review hidden>
+        <button class="clinic-secondary" type="button" data-check-sources disabled>Check public sources</button>
+        <p class="clinic-save-status" data-review-status role="status"></p>
+        <div data-review-results></div>
+      </div>`;
     const website = form.elements.websiteUrl;
     const maps = form.elements.mapsUrl;
     const note = form.querySelector('[role="status"]');
     const links = form.querySelector('[data-source-links]');
     const save = form.querySelector('[type="submit"]');
+    const review = form.querySelector('[data-source-review]');
+    const check = form.querySelector('[data-check-sources]');
+    const reviewStatus = form.querySelector('[data-review-status]');
+    const results = form.querySelector('[data-review-results]');
+    review.hidden = !clinicFactReviewAvailable;
     host.replaceChildren(form);
     let revision;
     let busy = false;
+    let savedLinks;
+    let pendingReview;
+
+    function updateCheck() {
+      check.disabled = busy || Boolean(pendingReview) || !savedLinks ||
+        !(savedLinks.websiteUrl || savedLinks.mapsUrl) ||
+        website.value !== savedLinks.websiteUrl || maps.value !== savedLinks.mapsUrl;
+    }
+
+    function clearReview() {
+      pendingReview?.abort();
+      pendingReview = undefined;
+      results.replaceChildren();
+      reviewStatus.textContent = '';
+      updateCheck();
+    }
+
+    function renderReview(data) {
+      const fieldNames = { services: 'Services', hours: 'Opening hours', address: 'Address',
+        bookingRules: 'Booking policies', providers: 'Providers' };
+      const statuses = { agrees: 'Matches saved facts', differs: 'Possible discrepancy',
+        public_only: 'Published detail to review', needs_review: 'Needs review' };
+      const sourceNames = { website: 'Clinic website', maps: 'Google Maps' };
+      const sourceStatuses = { found: 'Published evidence found', unverified: 'No evidence verified',
+        unavailable: 'Source check unavailable' };
+      const order = ['differs', 'needs_review', 'public_only', 'agrees'];
+      const findings = [...data.findings].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+      const section = document.createElement('section');
+      function addText(parent, tag, value) {
+        const element = document.createElement(tag);
+        element.textContent = value;
+        parent.append(element);
+        return element;
+      }
+      addText(section, 'h4', 'Source review');
+      const sources = document.createElement('ul');
+      for (const item of data.sources) {
+        addText(sources, 'li', sourceNames[item.kind] + ' · ' + sourceStatuses[item.status]);
+      }
+      section.append(sources);
+      for (const finding of findings) {
+        const details = document.createElement('details');
+        details.open = finding.status !== 'agrees';
+        addText(details, 'summary', fieldNames[finding.field] + ' · ' + statuses[finding.status]);
+        addText(details, 'p', finding.note);
+        addText(details, 'p', 'Published · ' + finding.value);
+        if (finding.savedValue) addText(details, 'p', 'Saved · ' + finding.savedValue);
+        const url = publicUrl(finding.url, false);
+        if (url) {
+          const link = addText(details, 'a', sourceNames[finding.source] + ' · ' + finding.title);
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+        }
+        section.append(details);
+      }
+      if (data.missingFields.length) {
+        addText(section, 'p', 'No public evidence verified for ' +
+          data.missingFields.map(field => fieldNames[field]).join(', ') + '.');
+      }
+      results.replaceChildren(section);
+      reviewStatus.textContent = findings.length ? 'Review ready. Your saved facts are unchanged.' :
+        'No published details could be verified. Check the saved links and try again.';
+    }
+
+    check.onclick = async () => {
+      if (!current() || check.disabled) return;
+      const controller = new AbortController();
+      pendingReview = controller;
+      const timeout = setTimeout(() => controller.abort(), 90000);
+      updateCheck();
+      results.replaceChildren();
+      reviewStatus.textContent = 'Checking published clinic details…';
+      try {
+        const data = await request('/clinic/facts/review', {
+          method: 'POST', body: JSON.stringify({ locationId }), signal: controller.signal
+        });
+        if (!current() || pendingReview !== controller) return;
+        if (data.sourceRevision !== revision) {
+          reviewStatus.textContent = 'Source links changed. Reload Clinic profile to review the latest links.';
+          return;
+        }
+        renderReview(data);
+      } catch (error) {
+        if (!current() || pendingReview !== controller) return;
+        reviewStatus.textContent = error.status === 429 ? 'A check just ran. Wait a moment and try again.' :
+          'Couldn’t complete the source review. Try again.';
+      } finally {
+        clearTimeout(timeout);
+        if (pendingReview === controller) pendingReview = undefined;
+        updateCheck();
+      }
+    };
+    host.addEventListener('clinic-facts-saved', clearReview);
 
     function publicUrl(value, mapsOnly) {
       if (!value.trim()) return '';
@@ -1600,6 +1705,7 @@
 
     function showSaved(data) {
       revision = data.revision;
+      savedLinks = data;
       website.value = data.websiteUrl;
       maps.value = data.mapsUrl;
       links.replaceChildren();
@@ -1618,11 +1724,13 @@
     function setBusy(value) {
       busy = value;
       save.disabled = website.disabled = maps.disabled = value;
+      updateCheck();
     }
     form.addEventListener('input', () => {
       website.setCustomValidity('');
       maps.setCustomValidity('');
       note.textContent = '';
+      clearReview();
     });
     form.onsubmit = async event => {
       event.preventDefault();
@@ -1632,6 +1740,7 @@
       website.setCustomValidity(websiteUrl === null ? 'Enter a public website URL beginning with https:// or http://.' : '');
       maps.setCustomValidity(mapsUrl === null ? 'Paste the HTTPS link from Google Maps.' : '');
       if (!form.reportValidity()) return;
+      clearReview();
       setBusy(true);
       note.textContent = 'Saving source links…';
       try {
@@ -1836,6 +1945,7 @@
           bookingSettings.dispatchEvent(new CustomEvent('clinic-facts-saved', {
             detail: {savedServices, missingServices}
           }));
+          sourceSettings.dispatchEvent(new Event('clinic-facts-saved'));
           const messenger = selectedMessengerGuide();
           if (messenger) {
             messenger.facts = data;
@@ -5927,6 +6037,7 @@
         if (!window.supabase?.createClient) throw Error('Sign-in could not load. Please refresh the page.');
         staffEmailAvailable = config.staffEmailAvailable === true;
         staffMessengerConfirmationAvailable = config.staffMessengerConfirmationAvailable === true;
+        clinicFactReviewAvailable = config.clinicFactReviewAvailable === true;
         messengerSetupAvailable = config.messengerSetupAvailable === true;
         commentPilotPublishAvailable = config.commentPilotPublishAvailable === true;
         legacyMessengerConnect = config.messengerConnect;
