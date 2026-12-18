@@ -1698,43 +1698,19 @@
     return review;
   }
 
-  async function loadClinicFactSources(host, locationId, current, draftForm) {
+  function connectClinicFactSources(host, locationId, current, draftForm) {
     const rpc = (params = {}) => timedRead(state.client.rpc('workspace_clinic_fact_sources', {
       p_location: locationId, ...params
     }));
-    const form = document.createElement('form');
-    form.className = 'clinic-form';
-    form.innerHTML = `<h3>Sources for review</h3>
-      <p>Check public sources and choose which cited details to use in your draft.</p>
-      <label>Clinic website (optional)
-        <input name="websiteUrl" type="url" maxlength="2048" placeholder="https://your-clinic.com">
-      </label>
-      <label>Google Maps listing (optional)
-        <input name="mapsUrl" type="url" maxlength="2048" placeholder="https://maps.app.goo.gl/…">
-      </label>
-      <div class="clinic-facts-save">
-        <button type="submit">Save source links</button>
-        <p class="clinic-save-status" role="status"></p>
-      </div>
-      <div class="clinic-appointment-actions" data-source-links></div>
-      <div data-source-review hidden>
-        <button class="clinic-secondary" type="button" data-check-sources disabled>Check public sources</button>
-        <p class="clinic-save-status" data-review-status role="status"></p>
-        <div data-review-results></div>
-      </div>`;
-    const website = form.elements.websiteUrl;
-    const maps = form.elements.mapsUrl;
-    const note = form.querySelector('[role="status"]');
-    const links = form.querySelector('[data-source-links]');
-    const save = form.querySelector('[type="submit"]');
-    const review = form.querySelector('[data-source-review]');
-    const check = form.querySelector('[data-check-sources]');
-    const reviewStatus = form.querySelector('[data-review-status]');
-    const results = form.querySelector('[data-review-results]');
+    const website = draftForm.elements.websiteUrl;
+    const maps = draftForm.elements.mapsUrl;
+    const note = host.querySelector('[data-source-status]');
+    const review = host.querySelector('[data-source-review]');
+    const check = host.querySelector('[data-check-sources]');
+    const reviewStatus = host.querySelector('[data-review-status]');
+    const results = host.querySelector('[data-review-results]');
     const draftFields = new Map(['services', 'hours', 'address', 'bookingRules']
       .map(field => [field, draftForm.elements[field]]));
-    review.hidden = !clinicFactReviewAvailable;
-    host.replaceChildren(form);
     let revision;
     let busy = false;
     let savedLinks;
@@ -1742,6 +1718,7 @@
     let backgroundReview;
 
     function updateCheck() {
+      review.hidden = !clinicFactReviewAvailable || !(website.value || maps.value);
       check.disabled = busy || Boolean(pendingReview || backgroundReview) || !savedLinks ||
         !(savedLinks.websiteUrl || savedLinks.mapsUrl) ||
         website.value !== savedLinks.websiteUrl || maps.value !== savedLinks.mapsUrl;
@@ -1907,91 +1884,89 @@
         updateCheck();
       }
     };
-    host.addEventListener('clinic-facts-saved', clearReview);
-
     function showSaved(data) {
       revision = data.revision;
       savedLinks = data;
       website.value = data.websiteUrl;
       maps.value = data.mapsUrl;
-      links.replaceChildren();
-      for (const [label, url] of [['Open clinic website', clinicSourceUrl(data.websiteUrl, false)],
-        ['Open Google Maps listing', clinicSourceUrl(data.mapsUrl, true)]]) {
-        if (!url) continue;
-        const link = document.createElement('a');
-        link.textContent = label;
-        link.href = url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        links.append(link);
-      }
     }
 
     function setBusy(value) {
       busy = value;
-      save.disabled = website.disabled = maps.disabled = value;
+      website.disabled = maps.disabled = value || !savedLinks;
       updateCheck();
     }
-    form.addEventListener('input', event => {
+    host.addEventListener('input', event => {
       if (event.target !== website && event.target !== maps) return;
       website.setCustomValidity('');
       maps.setCustomValidity('');
-      note.textContent = '';
       clearReview();
     });
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (!current() || busy || !Number.isInteger(revision)) return;
+
+    function readEdits() {
+      if (!savedLinks) return {};
       const websiteUrl = clinicSourceUrl(website.value, false);
       const mapsUrl = clinicSourceUrl(maps.value, true);
       website.setCustomValidity(websiteUrl === null ? 'Enter a public website URL beginning with https:// or http://.' : '');
       maps.setCustomValidity(mapsUrl === null ? 'Paste the HTTPS link from Google Maps.' : '');
-      if (!form.reportValidity()) return;
+      if (!website.reportValidity() || !maps.reportValidity()) return null;
+      return {
+        values: { websiteUrl, mapsUrl },
+        changed: websiteUrl !== savedLinks.websiteUrl || mapsUrl !== savedLinks.mapsUrl
+      };
+    }
+
+    async function saveLinks({ websiteUrl, mapsUrl }) {
       clearReview();
       setBusy(true);
-      note.textContent = 'Saving source links…';
       try {
-        const { data, error } = await rpc({ p_website_url: websiteUrl, p_maps_url: mapsUrl, p_revision: revision });
-        if (!current()) return;
+        let { data, error } = await rpc({ p_website_url: websiteUrl, p_maps_url: mapsUrl, p_revision: revision });
+        if (error?.code === '40001') {
+          const saved = await rpc();
+          if (!saved.error && saved.data?.websiteUrl === websiteUrl && saved.data?.mapsUrl === mapsUrl) {
+            data = saved.data;
+            error = null;
+          }
+        }
         if (error) throw error;
-        showSaved(data);
-        note.textContent = 'Source links saved.';
-      } catch (error) {
-        if (current()) note.textContent = error?.code === '40001'
-          ? 'Someone changed these links. Copy any edits you want to keep, then reload.'
-          : 'Couldn’t save source links. Check the URLs and try again.';
+        if (current()) showSaved(data);
       } finally {
         setBusy(false);
       }
-    };
-
-    setBusy(true);
-    note.textContent = 'Loading source links…';
-    try {
-      const { data, error } = await rpc();
-      if (!current()) return;
-      if (error) throw error;
-      showSaved(data);
-      note.textContent = '';
-      setBusy(false);
-      const emptyDraft = [...draftFields.values()].every(input => !input.value.trim());
-      const background = welcomeReviews.get(locationId) || (clinicFactReviewAvailable && emptyDraft &&
-        (data.websiteUrl || data.mapsUrl) ? prepareWelcomeDraft(locationId, revision) : null);
-      if (background?.revision === revision) {
-        backgroundReview = background;
-        updateCheck();
-        reviewStatus.textContent = 'Preparing your clinic facts draft…';
-        const result = await background.promise;
-        if (current() && backgroundReview === background) {
-          backgroundReview = undefined;
-          updateCheck();
-          if (result?.sourceRevision === revision) renderReview(result, true);
-          else reviewStatus.textContent = 'The draft could not be prepared. Check the sources again or enter your facts.';
-        }
-      }
-    } catch {
-      if (current()) note.textContent = 'Couldn’t load source links. Reload Clinic profile to try again.';
     }
+
+    async function loadSources() {
+      setBusy(true);
+      note.textContent = 'Loading source links…';
+      try {
+        const { data, error } = await rpc();
+        if (!current()) return;
+        if (error) throw error;
+        showSaved(data);
+        note.textContent = '';
+        setBusy(false);
+        const emptyDraft = [...draftFields.values()].every(input => !input.value.trim());
+        const background = welcomeReviews.get(locationId) || (clinicFactReviewAvailable && emptyDraft &&
+          (data.websiteUrl || data.mapsUrl) ? prepareWelcomeDraft(locationId, revision) : null);
+        if (background?.revision === revision) {
+          backgroundReview = background;
+          updateCheck();
+          reviewStatus.textContent = 'Preparing your clinic facts draft…';
+          const result = await background.promise;
+          if (current() && backgroundReview === background) {
+            backgroundReview = undefined;
+            updateCheck();
+            if (result?.sourceRevision === revision) renderReview(result, true);
+            else reviewStatus.textContent = 'The draft could not be prepared. Check the sources again or enter your facts.';
+          }
+        }
+      } catch {
+        if (current()) note.textContent = 'Couldn’t load source links. Reload Clinic profile to try again.';
+        setBusy(false);
+      }
+    }
+    void loadSources();
+    return { readEdits, saveLinks, clearReview };
   }
 
   async function loadApprovedClinicFacts() {
@@ -2022,6 +1997,7 @@
       if (error) throw error;
       const form = document.createElement('form');
       form.className = 'clinic-form clinic-approved-facts-form';
+      form.noValidate = true;
       form.innerHTML = `<div class="clinic-setup-title"><h2>Clinic facts</h2><small>Messenger</small></div>
         <label>Services<textarea name="services" required maxlength="900" aria-describedby="clinic-facts-services-count" placeholder="Dental cleaning: ₱1,500&#10;Dental consultation: ₱800"></textarea>
           <span class="clinic-facts-count" id="clinic-facts-services-count"></span></label>
@@ -2037,6 +2013,25 @@
         </details>
         <label>Opening hours<textarea name="hours" required maxlength="900" aria-describedby="clinic-facts-hours-count" placeholder="Mon–Fri, 9:00 a.m.–6:00 p.m. Sat, 9:00 a.m.–1:00 p.m. Closed Sundays."></textarea>
           <span class="clinic-facts-count" id="clinic-facts-hours-count"></span></label>
+        <div class="clinic-facts-links" data-fact-links>
+          <div class="clinic-setup-title">
+            <label for="clinic-facts-website">Clinic website (optional)</label>
+            ${clinicSetupInfo('clinic-facts-link-help', 'About clinic source links')}
+          </div>
+          <div id="clinic-facts-link-help" class="clinic-info-popover" popover>
+            <p>Save links here to check published information. You can choose which cited details to use in your draft, then approve and save the facts Eden can share with patients.</p>
+          </div>
+          <input id="clinic-facts-website" name="websiteUrl" type="url" maxlength="2048" placeholder="https://your-clinic.com" disabled>
+          <label>Google Maps listing (optional)
+            <input name="mapsUrl" type="url" maxlength="2048" placeholder="https://maps.app.goo.gl/…" disabled>
+          </label>
+          <p class="clinic-facts-hint" role="status" data-source-status></p>
+          <div data-source-review hidden>
+            <button class="clinic-secondary" type="button" data-check-sources disabled>Check public sources</button>
+            <p class="clinic-save-status" data-review-status role="status"></p>
+            <div data-review-results></div>
+          </div>
+        </div>
         <label>Address<textarea name="address" required maxlength="900" aria-describedby="clinic-facts-address-count" placeholder="2nd Floor, Example Medical Building, 123 Main Street, Cebu City. Elevator beside the lobby."></textarea>
           <span class="clinic-facts-count" id="clinic-facts-address-count"></span></label>
         <label>Booking instructions<textarea name="bookingRules" required maxlength="900" aria-describedby="clinic-facts-bookingRules-count" placeholder="New patients should arrive 15 minutes early. Please message us at least 24 hours ahead to cancel or reschedule."></textarea>
@@ -2109,10 +2104,16 @@
       updateFactCounts();
       form.onsubmit = async event => {
         event.preventDefault();
-        if (!current() || !form.reportValidity()) return;
+        if (!current()) return;
         const button = form.querySelector('[type="submit"]');
         if (button.disabled) return;
-        if (serviceName.value.trim() || serviceDetails.value.trim()) {
+        const sourceEdits = sources.readEdits();
+        if (!sourceEdits) return;
+        const approval = form.elements.approved;
+        const facts = Object.fromEntries(fields.map(area=>[area.name,area.value.trim()]));
+        const factsChanged = Object.entries(facts).some(([field,value])=>value !== (approved?.[field] || ''));
+        const saveFacts = approval.checked && (factsChanged || !approved?.profileApprovedAt);
+        if (saveFacts && (serviceName.value.trim() || serviceDetails.value.trim())) {
           serviceName.closest('details').open = true;
           addStatus.textContent = 'Add this service to the list or clear the fields before saving.';
           serviceName.focus();
@@ -2121,16 +2122,39 @@
         clearTimeout(savedNoticeTimer);
         delete note.dataset.kind;
         const savedVersion = editVersion;
-        const facts = Object.fromEntries(fields.map(area=>[area.name,area.value.trim()]));
-        if (Object.values(facts).some(value=>!value)) {
+        if ((saveFacts || !sourceEdits.changed) && Object.values(facts).some(value=>!value)) {
           note.textContent = 'Enter all four clinic facts.';
+          fields.find(area => !area.value.trim())?.focus();
+          return;
+        }
+        if (!saveFacts && !sourceEdits.changed) {
+          if (factsChanged || !approved?.profileApprovedAt) approval.reportValidity();
+          else note.textContent = 'No changes to save.';
           return;
         }
         button.disabled = true;
-        const approval = form.elements.approved;
         approval.disabled = true;
-        note.textContent = 'Saving approved clinic facts…';
+        let linksSaved = false;
+        note.textContent = 'Saving…';
         try {
+          if (sourceEdits.changed) {
+            try {
+              await sources.saveLinks(sourceEdits.values);
+              if (!current()) return;
+              linksSaved = true;
+            } catch (error) {
+              if (current()) note.textContent = error?.code === '40001'
+                ? 'Someone changed these links. Copy any edits you want to keep, then reload.'
+                : 'Couldn’t confirm the source links were saved. Try again.';
+              return;
+            }
+          }
+          if (!saveFacts) {
+            note.textContent = factsChanged
+              ? 'Source links saved. Approve and save when your fact edits are ready.'
+              : 'Source links saved.';
+            return;
+          }
           let {data,error} = await timedRead(state.client.rpc('workspace_clinic_facts',{
             p_location:locationId,p_facts:facts,p_expected:approved
           }));
@@ -2145,7 +2169,8 @@
           }
           if (error) {
             if (error.code==='40001') {
-              note.textContent = 'Someone changed these facts. Copy any edits you want to keep, then reload.';
+              note.textContent = (linksSaved ? 'Source links saved. ' : '') +
+                'Someone changed these facts. Copy any edits you want to keep, then reload.';
               if (!form.querySelector('[data-reload-facts]')) {
                 const reload = document.createElement('button');
                 reload.type = 'button';
@@ -2167,7 +2192,7 @@
           bookingSettings.dispatchEvent(new CustomEvent('clinic-facts-saved', {
             detail: {savedServices, missingServices}
           }));
-          sourceSettings.dispatchEvent(new Event('clinic-facts-saved'));
+          sources.clearReview();
           const messenger = selectedMessengerGuide();
           if (messenger) {
             messenger.facts = data;
@@ -2193,18 +2218,16 @@
             }, 5000);
           }
         } catch (error) {
-          if (current()) note.textContent = isTemporaryWorkspaceError(error)
-            ? 'Couldn’t confirm the save. Your edits are still here. Try again.'
-            : 'Could not save clinic facts. Try again.';
+          if (current()) note.textContent = (linksSaved ? 'Source links saved. ' : '') +
+            (isTemporaryWorkspaceError(error)
+              ? 'Couldn’t confirm the facts were saved. Your edits are still here. Try again.'
+              : 'Could not save clinic facts. Try again.');
         }
         finally { button.disabled = false; approval.disabled = false; }
       };
-      const sourceSettings = document.createElement('section');
       const bookingSettings = document.createElement('section');
-      const sections = clinicFactReviewAvailable && !fields.some(area => area.value.trim())
-        ? [sourceSettings, form, bookingSettings] : [form, sourceSettings, bookingSettings];
-      host.replaceChildren(...sections);
-      void loadClinicFactSources(sourceSettings, locationId, current, form);
+      host.replaceChildren(form, bookingSettings);
+      const sources = connectClinicFactSources(form.querySelector('[data-fact-links]'), locationId, current, form);
       if (data?.profileApprovedAt) factsStatus('Approved', 'ready');
       else factsStatus('Needs review', 'pending');
       void loadMessengerAutoBookingSettings(bookingSettings, locationId, current, () => approved);

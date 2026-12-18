@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const workspace = await readFile(new URL('../assets/clinic.js', import.meta.url), 'utf8');
 const functions = workspace.slice(workspace.indexOf('  function clinicServiceKey('),
-  workspace.indexOf('  async function loadClinicFactSources('));
+  workspace.indexOf('  function connectClinicFactSources('));
 const changeDraft = vm.runInNewContext(functions + '\nclinicFactDraftChanges');
 const field = (value = '', maxLength = 900) => ({ value, maxLength });
 const proposal = (field, value) => ({ field, value });
