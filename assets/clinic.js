@@ -2019,7 +2019,7 @@
             ${clinicSetupInfo('clinic-facts-link-help', 'About clinic source links')}
           </div>
           <div id="clinic-facts-link-help" class="clinic-info-popover" popover>
-            <p>Save links here to check published information. You can choose which cited details to use in your draft, then approve and save the facts Eden can share with patients.</p>
+            <p>Eden can use your website and Google Maps links to fill in Clinic Facts for you to review.</p>
           </div>
           <input id="clinic-facts-website" name="websiteUrl" type="url" maxlength="2048" placeholder="https://your-clinic.com" disabled>
           <label>Google Maps listing (optional)
