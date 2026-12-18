@@ -372,6 +372,7 @@
     state.locations = locations;
     canManageClinic = ['owner', 'admin'].includes(membership?.data?.role);
     isClinicOwner = membership?.data?.role === 'owner';
+    renderMessengerPauseSetting();
     show('clinic-team-invite', isClinicOwner && locations.length > 0);
     show('clinic-invite-link', false);
     byId('clinic-invite-url').value = '';
@@ -567,6 +568,7 @@
     const selfService = Boolean(setup.selfService);
     const connected = selfService ? setup.selfServiceStatus === 'connected' : connection?.status === 'connected';
     const authorized = selfService ? setup.webhookVerified : connected || connection?.status === 'verifying';
+    const paused = state.accounts.find(row => row.id === setup.accountId)?.messenger_paused;
     guide.dataset.guided = String(selfService && !connected);
     const guideTitle = byId('clinic-messenger-title');
     guideTitle.textContent = selfService && !connected ? 'Messenger setup' : connected ? 'Manage Messenger' : 'Set up Messenger';
@@ -616,6 +618,7 @@
     show('clinic-messenger-activate', activeStep === 4);
     byId('clinic-messenger-page').textContent = activeStep
       ? 'Step ' + activeStep + ' of 4 · ' + setup.clinicName
+      : paused ? 'Messenger automation paused · ' + setup.clinicName
       : selfService && connected ? 'Patient replies are on · ' + setup.clinicName
       : 'Facebook Page · ' + setup.clinicName;
     byId('clinic-messenger-facts-save').textContent = activeStep === 2 ? 'Save and continue' : 'Confirm clinic facts';
@@ -705,12 +708,13 @@
     else if (ready) instruction = expired ? 'This test message expired. Create a new one to continue.' :
       selfService ? 'Send a private test booking to check Eden’s reply.' :
         'Send a private message to check that Eden replies and brings the inquiry here.';
+    if (paused) instruction = 'An owner can resume Messenger automation in Settings before a private test.';
     if (help.textContent !== instruction) help.textContent = instruction;
     byId('clinic-messenger-test-instructions').hidden = !canSend;
     byId('clinic-messenger-test-recovery').hidden = !opened;
     show('clinic-messenger-test-retry-send', canSend && chatUrl && setup.pageUrl);
     const start = byId('clinic-messenger-start-test');
-    show(start.id, ready && (complete || (!test && !waiting)));
+    show(start.id, !paused && ready && (complete || (!test && !waiting)));
     start.textContent = (selfService && setup.testPassed) || complete ? 'Run another test'
       : selfService ? 'Start test booking' : 'Prepare a test message';
     show('clinic-messenger-test-page', chatUrl && (!selfService || !opened));
@@ -1450,6 +1454,17 @@
     settings.id = 'clinic-settings-view';
     settings.className = 'clinic-workspace-admin';
     settings.innerHTML = '<h1 tabindex="-1">Settings</h1><p class="clinic-workspace-context"></p><section class="clinic-panel"><h2>Account</h2><p id="clinic-settings-identity"></p><p>Workspace sign-in uses a code sent to your email.</p><button type="button" id="clinic-settings-signout" class="clinic-secondary">Sign out</button></section><section class="clinic-panel" id="clinic-settings-alerts"><h2>Staff alerts</h2><p id="clinic-settings-alert-note">Staff alert email is unavailable for this clinic.</p></section>';
+    const pausePanel = document.createElement('section');
+    pausePanel.className = 'clinic-panel';
+    pausePanel.id = 'clinic-messenger-pause-settings';
+    pausePanel.hidden = true;
+    pausePanel.innerHTML = `<h2>Messenger automation</h2>
+      <p id="clinic-messenger-pause-description"></p>
+      <div class="clinic-appointment-actions">
+        <button type="button" class="clinic-secondary"></button>
+      </div>
+      <p class="clinic-save-status" role="status"></p>`;
+    settings.querySelector('#clinic-settings-alerts').before(pausePanel);
     const reporting = document.createElement('section');
     reporting.id = 'clinic-settings-revenue';
     reporting.className = 'clinic-panel';
@@ -1567,6 +1582,46 @@
     if (heroAction.hidden) return;
     heroAction.setAttribute('href', needsWorkspace ? '#clinic-create' : '/clinic/?view=' + (opensDaily ? 'daily' : 'setup'));
     heroAction.textContent = needsWorkspace ? 'Create your workspace' : opensDaily ? 'Open Daily Action' : 'Channel setup';
+  }
+
+  function renderMessengerPauseSetting() {
+    const panel = byId('clinic-messenger-pause-settings');
+    const account = state.accounts.find(row => row.id === byId('clinic-account').value);
+    panel.hidden = !isClinicOwner || typeof account?.messenger_paused !== 'boolean';
+    if (panel.hidden) return;
+    const button = panel.querySelector('button');
+    const note = panel.querySelector('[role="status"]');
+    const paused = account.messenger_paused;
+    panel.querySelector('#clinic-messenger-pause-description').textContent = paused
+      ? 'Messenger automation is paused for every location in this clinic account.'
+      : 'Pause automatic Messenger replies, bookings, and reminders for all locations. Staff can still manage appointments.';
+    button.disabled = false;
+    button.textContent = paused ? 'Resume Messenger automation' : 'Pause Messenger automation';
+    note.textContent = '';
+    button.onclick = async () => {
+      const userId = state.session?.user?.id;
+      const current = () => state.session?.user?.id === userId &&
+        byId('clinic-account').value === account.id && isClinicOwner;
+      button.disabled = true;
+      note.textContent = paused ? 'Resuming Messenger automation…' : 'Pausing Messenger automation…';
+      try {
+        const { data, error } = await timedRead(state.client.from('clinic_accounts')
+          .update({ messenger_paused: !paused }).eq('id', account.id)
+          .select('messenger_paused').single());
+        if (error || data?.messenger_paused !== !paused) throw error || Error('Pause status unavailable');
+        account.messenger_paused = data.messenger_paused;
+        if (!current()) return;
+        renderMessengerPauseSetting();
+        renderChannels();
+        renderMessengerGuide();
+        note.textContent = paused ? 'Messenger automation resumed.' : 'Messenger automation paused.';
+      } catch {
+        if (!current()) return;
+        note.textContent = 'Couldn’t confirm the change. Refresh before trying again.';
+      } finally {
+        if (current()) button.disabled = false;
+      }
+    };
   }
 
   function renderWorkspaceIdentity(accountId, locationId) {
@@ -3196,7 +3251,8 @@
     const guided = messengerSetup && Object.hasOwn(messengerSetup,'facts');
     const nextMessengerStep = messengerSetup?.selfService && messengerOnboardingStep(messengerSetup);
     if (messengerSetup?.selfServiceStatus === 'connected') {
-      return { messengerSetup, guided, stage: 'connected', label: 'Patient replies on' };
+      const paused = state.accounts.find(row => row.id === messengerSetup.accountId)?.messenger_paused;
+      return { messengerSetup, guided, stage: 'connected', label: paused ? 'Automation paused' : 'Patient replies on' };
     }
     if (nextMessengerStep) return {
       messengerSetup, guided,
