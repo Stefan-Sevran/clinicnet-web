@@ -2329,8 +2329,8 @@
         </div>
         <p class="clinic-booking-days-count clinic-facts-hint" data-day-count></p>
         <div class="clinic-booking-fields clinic-booking-time-range">
-          <div><span>From</span><button type="button" data-time="opens" aria-haspopup="dialog"></button><input name="opens" type="hidden"></div>
-          <div><span>Until</span><button type="button" data-time="closes" aria-haspopup="dialog"></button><input name="closes" type="hidden"></div>
+          <div><span>From</span><button type="button" class="clinic-secondary" data-time="opens" aria-haspopup="dialog"></button><input name="opens" type="hidden"></div>
+          <div><span>Until</span><button type="button" class="clinic-secondary" data-time="closes" aria-haspopup="dialog"></button><input name="closes" type="hidden"></div>
         </div>
         <p class="clinic-facts-hint clinic-booking-time-error" data-time-error aria-live="polite" hidden></p>`;
       for (const box of window.querySelectorAll('[name="weekdays"]')) box.checked = days.includes(Number(box.value));
@@ -2598,15 +2598,15 @@
           <span aria-hidden="true">:</span>
           <label>Minute<input name="minute" type="number" min="0" max="59" required inputmode="numeric"></label>
           <div class="clinic-clock-period" role="group" aria-label="AM or PM">
-            <button type="button" data-period="AM">AM</button>
-            <button type="button" data-period="PM">PM</button>
+            <button type="button" class="clinic-secondary" data-period="AM">AM</button>
+            <button type="button" class="clinic-secondary" data-period="PM">PM</button>
           </div>
         </div>
         <div class="clinic-clock-face" role="group" aria-label="Pick an hour">
           <div class="clinic-clock-hand" aria-hidden="true"></div>
         </div>
         <div class="clinic-clock-actions">
-          <button type="button" data-cancel>Cancel</button>
+          <button type="button" class="clinic-secondary" data-cancel>Cancel</button>
           <button type="submit">Set time</button>
         </div>
       </form>`;
@@ -2624,6 +2624,7 @@
     const ticks = Array.from({length:12}, (_, index) => {
       const tick = document.createElement('button');
       tick.type = 'button';
+      tick.className = 'clinic-secondary';
       const angle = index * Math.PI / 6;
       tick.style.setProperty('--clock-x', 50 + 37 * Math.sin(angle) + '%');
       tick.style.setProperty('--clock-y', 50 - 37 * Math.cos(angle) + '%');

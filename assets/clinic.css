@@ -204,6 +204,7 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
 }
 .clinic-panel .clinic-clock-period button:hover,
 .clinic-panel .clinic-clock-period button[aria-pressed="true"] { background: #eee9fc; }
+.clinic-panel .clinic-clock-period button[aria-pressed="true"] { border-color: #b7a5e7; }
 .clinic-clock-face {
   position: relative;
   width: min(100%, 264px);
@@ -238,6 +239,7 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
   min-height: 44px;
   padding: 0;
   transform: translate(-50%, -50%);
+  border: 0;
   border-radius: 50%;
   background: transparent;
   color: #302645;
@@ -245,7 +247,7 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
 .clinic-panel .clinic-clock-face button:hover { background: #e6def7; }
 .clinic-panel .clinic-clock-face button[aria-pressed="true"] { background: var(--clock-accent); color: #fff; }
 .clinic-clock-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.clinic-panel .clinic-clock-actions [data-cancel] { background: transparent; color: #4c328c; }
+.clinic-panel .clinic-clock-actions [data-cancel] { border-color: transparent; background: transparent; color: #4c328c; }
 .clinic-panel .clinic-clock-actions [data-cancel]:hover { background: #f3eff9; }
 #clinic-welcome .clinic-form { display: grid; gap: .8rem; }
 #clinic-welcome .clinic-form label { display: grid; gap: .35rem; font-weight: 650; }
