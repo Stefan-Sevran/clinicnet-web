@@ -130,18 +130,123 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
   opacity: 0;
 }
 .clinic-auto-booking .clinic-booking-days-count { margin: 0 0 .75rem; }
-.clinic-booking-time-range input {
+.clinic-booking-time-range > div { display: grid; gap: 8px; }
+.clinic-booking-time-range > div > span { color: #3c3555; font-size: .87rem; font-weight: 700; }
+.clinic-auto-booking .clinic-booking-time-range button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   min-height: 48px;
-  font-size: 1rem;
+  padding: 11px 13px;
+  border: 1px solid #d8d1e8;
+  background: #fff;
+  color: #242039;
   font-variant-numeric: tabular-nums;
-  color-scheme: light;
 }
-.clinic-booking-time-range input:focus-visible {
-  outline: 2px solid var(--eden-workspace-accent, #5339c8);
-  outline-offset: 2px;
+.clinic-auto-booking .clinic-booking-time-range button:hover { background: #f7f4ff; }
+.clinic-auto-booking .clinic-booking-time-range button[aria-invalid="true"] { border-color: #a93e51; }
+.clinic-booking-time-range button::after {
+  content: "";
+  inline-size: 17px;
+  aspect-ratio: 1;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  background: linear-gradient(currentColor,currentColor) 50% 29% / 1.5px 25% no-repeat,
+    linear-gradient(currentColor,currentColor) 65% 52% / 24% 1.5px no-repeat;
 }
-.clinic-booking-time-range input[aria-invalid="true"] { border-color: #a93e51; }
 .clinic-panel .clinic-booking-time-error { color: #9b3043; margin-block: -.35rem .75rem; }
+.clinic-clock {
+  --clock-accent: var(--eden-workspace-accent, #5339c8);
+  box-sizing: border-box;
+  width: min(360px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: clamp(14px, 4vw, 24px);
+  border: 1px solid #ded7ec;
+  border-radius: 22px;
+  background: #fff;
+  color: #242039;
+  box-shadow: 0 20px 64px #24134830;
+}
+.clinic-clock::backdrop { background: #21193975; }
+.clinic-clock h2 { margin: 0 0 16px; }
+.clinic-clock-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+.clinic-clock-entry label { display: grid; gap: 5px; font-size: .84rem; font-weight: 700; }
+.clinic-clock-entry > span { align-self: end; margin-bottom: 13px; font-size: 1.55rem; }
+.clinic-clock-entry input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 58px;
+  padding: 4px;
+  appearance: textfield;
+  border: 1px solid #d8d1e8;
+  border-radius: 12px;
+  background: #f8f7fb;
+  color: #242039;
+  font: 700 1.7rem/1 system-ui, sans-serif;
+  text-align: center;
+}
+.clinic-clock-entry input::-webkit-inner-spin-button { appearance: none; }
+.clinic-clock-entry input[data-active] { background: #eee9fc; color: var(--clock-accent); }
+.clinic-clock-entry input:focus-visible { outline: 2px solid var(--clock-accent); outline-offset: 2px; }
+.clinic-clock-period { display: grid; gap: 3px; }
+.clinic-panel .clinic-clock-period button {
+  min-height: 36px;
+  padding: 3px 9px;
+  border: 1px solid #e4ddef;
+  background: #fff;
+  color: #4c328c;
+  font-size: .85rem;
+}
+.clinic-panel .clinic-clock-period button:hover,
+.clinic-panel .clinic-clock-period button[aria-pressed="true"] { background: #eee9fc; }
+.clinic-clock-face {
+  position: relative;
+  width: min(100%, 264px);
+  aspect-ratio: 1;
+  margin: 16px auto;
+  border-radius: 50%;
+  background: #f3eff9;
+}
+.clinic-clock-face::before {
+  position: absolute;
+  inset: calc(50% - 3px);
+  border-radius: 50%;
+  background: var(--clock-accent);
+  content: "";
+}
+.clinic-clock-hand {
+  position: absolute;
+  left: calc(50% - 1px);
+  bottom: 50%;
+  width: 2px;
+  height: 37%;
+  background: var(--clock-accent);
+  transform-origin: bottom center;
+}
+.clinic-panel .clinic-clock-face button {
+  position: absolute;
+  left: var(--clock-x);
+  top: var(--clock-y);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: transparent;
+  color: #302645;
+}
+.clinic-panel .clinic-clock-face button:hover { background: #e6def7; }
+.clinic-panel .clinic-clock-face button[aria-pressed="true"] { background: var(--clock-accent); color: #fff; }
+.clinic-clock-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.clinic-panel .clinic-clock-actions [data-cancel] { background: transparent; color: #4c328c; }
+.clinic-panel .clinic-clock-actions [data-cancel]:hover { background: #f3eff9; }
 #clinic-welcome .clinic-form { display: grid; gap: .8rem; }
 #clinic-welcome .clinic-form label { display: grid; gap: .35rem; font-weight: 650; }
 #clinic-welcome .clinic-form label[hidden] { display: none; }

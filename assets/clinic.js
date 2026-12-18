@@ -2280,6 +2280,7 @@
     ]));
     const windowList = form.querySelector('[data-booking-windows]');
     const addWindow = form.querySelector('[data-add-window]');
+    const openTimePicker = createBookingTimePicker(host);
     const save = form.querySelector('[type="submit"]');
     const note = host.querySelector('form + [role="status"]');
     const listNote = host.querySelector('[data-booking-list-status]');
@@ -2328,8 +2329,8 @@
         </div>
         <p class="clinic-booking-days-count clinic-facts-hint" data-day-count></p>
         <div class="clinic-booking-fields clinic-booking-time-range">
-          <label>From <input name="opens" type="time" required></label>
-          <label>Until <input name="closes" type="time" required></label>
+          <div><span>From</span><button type="button" data-time="opens" aria-haspopup="dialog"></button><input name="opens" type="hidden"></div>
+          <div><span>Until</span><button type="button" data-time="closes" aria-haspopup="dialog"></button><input name="closes" type="hidden"></div>
         </div>
         <p class="clinic-facts-hint clinic-booking-time-error" data-time-error aria-live="polite" hidden></p>`;
       for (const box of window.querySelectorAll('[name="weekdays"]')) box.checked = days.includes(Number(box.value));
@@ -2343,17 +2344,28 @@
       const until = window.querySelector('[name="closes"]');
       const timeError = window.querySelector('[data-time-error]');
       timeError.id = 'clinic-booking-time-error-' + ++windowSequence;
-      until.setAttribute('aria-describedby', timeError.id);
+      const fromButton = window.querySelector('[data-time="opens"]');
+      const untilButton = window.querySelector('[data-time="closes"]');
+      fromButton.setAttribute('aria-describedby', timeError.id);
+      untilButton.setAttribute('aria-describedby', timeError.id);
       from.value = opens.slice(0,5);
       until.value = closes.slice(0,5);
+      for (const [label, button, input] of [['From', fromButton, from], ['Until', untilButton, until]]) {
+        const showValue = () => {
+          button.textContent = input.value || 'Select time';
+          button.setAttribute('aria-label', label + ', ' + button.textContent);
+        };
+        button.onclick = () => openTimePicker(label, input);
+        input.addEventListener('input', showValue);
+        showValue();
+      }
       const validateRange = () => {
         const message = from.value && until.value && until.value <= from.value
           ? 'Until must be later than From on the same day.' : '';
         timeError.textContent = message;
         timeError.hidden = !message;
-        until.setCustomValidity(message);
-        if (message) until.setAttribute('aria-invalid', 'true');
-        else until.removeAttribute('aria-invalid');
+        if (message) untilButton.setAttribute('aria-invalid', 'true');
+        else untilButton.removeAttribute('aria-invalid');
       };
       window.querySelector('.clinic-booking-time-range').addEventListener('input', validateRange);
       validateRange();
@@ -2411,7 +2423,7 @@
         editRule.className = 'clinic-secondary';
         editRule.textContent = 'Edit ' + name;
         editRule.disabled = writing || !settings.edenCalendar;
-        editRule.onclick = () => { select(rule); render(); windowList.querySelector('input[type=time]').focus(); };
+        editRule.onclick = () => { select(rule); render(); windowList.querySelector('[data-time="opens"]').focus(); };
         const disable = document.createElement('button');
         disable.type = 'button';
         disable.className = 'clinic-secondary';
@@ -2528,6 +2540,20 @@
     form.onsubmit = event => {
       event.preventDefault();
       if (!form.reportValidity() || !settings.edenCalendar) return;
+      const invalidTime = [...windowList.children].find(window => {
+        const from = window.querySelector('[name="opens"]').value;
+        const until = window.querySelector('[name="closes"]').value;
+        return !from || !until || until <= from;
+      });
+      if (invalidTime) {
+        const from = invalidTime.querySelector('[name="opens"]').value;
+        const until = invalidTime.querySelector('[name="closes"]').value;
+        const error = invalidTime.querySelector('[data-time-error]');
+        if (!from || !until) error.textContent = 'Choose both a From and an Until time.';
+        error.hidden = false;
+        invalidTime.querySelector(from ? '[data-time="closes"]' : '[data-time="opens"]').focus();
+        return;
+      }
       clearTimeout(readinessTimer);
       note.removeAttribute('data-expiring');
       delete note.dataset.kind;
@@ -2558,6 +2584,105 @@
     if (!settings.edenCalendar) note.textContent = settings.canSelectEden
       ? 'Select Eden Calendar as the booking calendar to enable automatic booking.'
       : 'This beta uses Eden Calendar. Your location currently has a connected Google Calendar.';
+  }
+
+  function createBookingTimePicker(host) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'clinic-clock';
+    dialog.setAttribute('aria-labelledby', 'clinic-clock-title');
+    dialog.innerHTML = `
+      <form method="dialog">
+        <h2 id="clinic-clock-title" tabindex="-1" autofocus></h2>
+        <div class="clinic-clock-entry">
+          <label>Hour<input name="hour" type="number" min="1" max="12" required inputmode="numeric"></label>
+          <span aria-hidden="true">:</span>
+          <label>Minute<input name="minute" type="number" min="0" max="59" required inputmode="numeric"></label>
+          <div class="clinic-clock-period" role="group" aria-label="AM or PM">
+            <button type="button" data-period="AM">AM</button>
+            <button type="button" data-period="PM">PM</button>
+          </div>
+        </div>
+        <div class="clinic-clock-face" role="group" aria-label="Pick an hour">
+          <div class="clinic-clock-hand" aria-hidden="true"></div>
+        </div>
+        <div class="clinic-clock-actions">
+          <button type="button" data-cancel>Cancel</button>
+          <button type="submit">Set time</button>
+        </div>
+      </form>`;
+    host.append(dialog);
+    const form = dialog.querySelector('form');
+    const hour = form.elements.hour;
+    const minute = form.elements.minute;
+    const face = dialog.querySelector('.clinic-clock-face');
+    const hand = dialog.querySelector('.clinic-clock-hand');
+    const periodButtons = [...dialog.querySelectorAll('[data-period]')];
+    const pad = value => String(value).padStart(2, '0');
+    let target;
+    let active = hour;
+    let period = 'AM';
+    const ticks = Array.from({length:12}, (_, index) => {
+      const tick = document.createElement('button');
+      tick.type = 'button';
+      const angle = index * Math.PI / 6;
+      tick.style.setProperty('--clock-x', 50 + 37 * Math.sin(angle) + '%');
+      tick.style.setProperty('--clock-y', 50 - 37 * Math.cos(angle) + '%');
+      tick.onclick = () => {
+        const selectingHour = active === hour;
+        active.value = tick.textContent;
+        if (selectingHour) {
+          showDial(minute);
+          (ticks.find(button => button.getAttribute('aria-pressed') === 'true') || ticks[0]).focus();
+        } else updateDial();
+      };
+      face.append(tick);
+      return tick;
+    });
+    function updateDial() {
+      const selectingHour = active === hour;
+      const value = active.valueAsNumber;
+      for (const [index, tick] of ticks.entries()) {
+        const number = selectingHour ? index || 12 : index * 5;
+        tick.textContent = selectingHour ? String(number) : pad(number);
+        tick.setAttribute('aria-pressed', String(value === number));
+      }
+      hand.hidden = !active.validity.valid;
+      hand.style.transform = Number.isFinite(value)
+        ? 'rotate(' + (selectingHour ? value * 30 : value * 6) + 'deg)' : '';
+    }
+    function showDial(input) {
+      active = input;
+      hour.toggleAttribute('data-active', active === hour);
+      minute.toggleAttribute('data-active', active === minute);
+      face.setAttribute('aria-label', active === hour ? 'Pick an hour' : 'Pick minutes in five-minute steps');
+      updateDial();
+    }
+    for (const input of [hour, minute]) {
+      input.addEventListener('focus', () => showDial(input));
+      input.addEventListener('input', () => showDial(input));
+    }
+    function setPeriod(value) {
+      period = value;
+      for (const button of periodButtons) button.setAttribute('aria-pressed', String(button.dataset.period === period));
+    }
+    for (const button of periodButtons) button.onclick = () => setPeriod(button.dataset.period);
+    dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+    form.onsubmit = event => {
+      event.preventDefault();
+      target.value = pad(hour.valueAsNumber % 12 + (period === 'PM' ? 12 : 0)) + ':' + pad(minute.valueAsNumber);
+      target.dispatchEvent(new Event('input', {bubbles:true}));
+      dialog.close();
+    };
+    return (label, input) => {
+      target = input;
+      const [hours, minutes] = (input.value || (label === 'From' ? '09:00' : '17:00')).split(':');
+      hour.value = Number(hours) % 12 || 12;
+      minute.value = minutes;
+      setPeriod(Number(hours) >= 12 ? 'PM' : 'AM');
+      dialog.querySelector('h2').textContent = 'Set ' + label.toLowerCase() + ' time';
+      showDial(hour);
+      dialog.showModal();
+    };
   }
 
   function focusProfileControl(control) {
