@@ -130,6 +130,34 @@ body[data-page="clinic"] { background: #f7f5fb; color: #19182f; }
   opacity: 0;
 }
 .clinic-auto-booking .clinic-booking-days-count { margin: 0 0 .75rem; }
+.clinic-booking-time-range input {
+  min-height: 48px;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  color-scheme: light;
+}
+.clinic-booking-time-range input:focus-visible {
+  outline: 2px solid var(--eden-workspace-accent, #5339c8);
+  outline-offset: 2px;
+}
+.clinic-booking-time-range input[aria-invalid="true"] { border-color: #a93e51; }
+.clinic-panel .clinic-booking-time-error { color: #9b3043; margin-block: -.35rem .75rem; }
+#clinic-welcome .clinic-form { display: grid; gap: .8rem; }
+#clinic-welcome .clinic-form label { display: grid; gap: .35rem; font-weight: 650; }
+#clinic-welcome .clinic-form label[hidden] { display: none; }
+#clinic-welcome input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 46px;
+  padding: .65rem .75rem;
+  border: 1px solid var(--eden-workspace-border, #ded8eb);
+  border-radius: .6rem;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 400;
+}
+#clinic-welcome input::placeholder { color: #726b80; opacity: 1; }
+#clinic-welcome .clinic-journey-nav { margin-block-start: 0; }
 .clinic-auto-booking-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .clinic-auto-booking-rules { list-style: none; padding: 0; margin-block: 14px; }
 .clinic-auto-booking-rules:empty { display: none; }

@@ -47,6 +47,10 @@
   let messengerSetupAvailable = false;
   let messengerOnboardingCheckAvailable = false;
   const autoStartedMessengerChecks = new Set();
+  const welcomeReviews = new Map();
+  const welcome = byId('clinic-welcome');
+  let welcomeOpenedFor;
+  let welcomeAccount;
   let commentPilotPublishAvailable = false;
   let legacyMessengerConnect = null;
   let messengerSetups = [];
@@ -333,7 +337,14 @@
     document.querySelector('.clinic-view-switch').hidden = !accounts.length;
     byId('clinic-open-settings').hidden = !accounts.length;
     updateHeroAction();
-    if (!accounts.length) return status(hasOperations ? 'Choose an approved Eden workspace below.' : 'You are signed in. Create your first workspace.');
+    if (!accounts.length) {
+      status(hasOperations ? 'Choose an approved Eden workspace below.' : 'You are signed in. Create your first workspace.');
+      if (!hasOperations && welcomeOpenedFor !== state.session?.user?.id) {
+        welcomeOpenedFor = state.session.user.id;
+        openClinicWelcome();
+      }
+      return;
+    }
     selectOptions(byId('clinic-account'), accounts, preferred || byId('clinic-account').value, 'name');
     await loadLocations(preferredLocation, generation);
   }
@@ -1072,7 +1083,7 @@
     event.preventDefault();
     const destination = heroAction.getAttribute('href');
     if (destination === '#clinic-create') {
-      byId('clinic-create-form').querySelector('input').focus();
+      openClinicWelcome();
     } else if (destination === '/clinic/?view=daily') {
       openDailyWork();
     } else {
@@ -1622,6 +1633,22 @@
     return options;
   }
 
+  function clinicSourceUrl(value, mapsOnly) {
+    if (!value.trim()) return '';
+    try {
+      const url = new URL(value.trim());
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || !url.hostname.includes('.')) return null;
+      if (mapsOnly && (url.protocol !== 'https:' || url.port ||
+          !((['google.com', 'www.google.com'].includes(url.hostname) && /^\/maps(?:\/|$)/.test(url.pathname)) ||
+          (url.hostname === 'maps.google.com' && url.pathname.startsWith('/')) ||
+          (url.hostname === 'goo.gl' && /^\/maps\/[\w-]+$/.test(url.pathname)) ||
+          (url.hostname === 'maps.app.goo.gl' && /^\/[\w-]+$/.test(url.pathname))))) return null;
+      return url.href.length <= 2048 ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+
   function clinicFactDraftChanges(findings, fields) {
     const changes = [];
     const skipped = [];
@@ -1661,6 +1688,14 @@
       }
     }
     return { changes, skipped };
+  }
+
+  function prepareWelcomeDraft(locationId, revision) {
+    const review = { revision, promise: request('/clinic/facts/review', {
+      method: 'POST', body: JSON.stringify({ locationId }), signal: AbortSignal.timeout(90000)
+    }).catch(() => null) };
+    welcomeReviews.set(locationId, review);
+    return review;
   }
 
   async function loadClinicFactSources(host, locationId, current, draftForm) {
@@ -1704,9 +1739,10 @@
     let busy = false;
     let savedLinks;
     let pendingReview;
+    let backgroundReview;
 
     function updateCheck() {
-      check.disabled = busy || Boolean(pendingReview) || !savedLinks ||
+      check.disabled = busy || Boolean(pendingReview || backgroundReview) || !savedLinks ||
         !(savedLinks.websiteUrl || savedLinks.mapsUrl) ||
         website.value !== savedLinks.websiteUrl || maps.value !== savedLinks.mapsUrl;
     }
@@ -1714,12 +1750,13 @@
     function clearReview() {
       pendingReview?.abort();
       pendingReview = undefined;
+      backgroundReview = undefined;
       results.replaceChildren();
       reviewStatus.textContent = '';
       updateCheck();
     }
 
-    function renderReview(data) {
+    function renderReview(data, prefill = false) {
       const fieldNames = { services: 'Services', hours: 'Opening hours', address: 'Address',
         bookingRules: 'Booking policies', providers: 'Providers' };
       const statuses = { agrees: 'Matches saved facts', differs: 'Possible discrepancy',
@@ -1753,7 +1790,7 @@
         addText(details, 'p', finding.note);
         addText(details, 'p', 'Published · ' + finding.value);
         if (finding.savedValue) addText(details, 'p', 'Saved · ' + finding.savedValue);
-        const url = publicUrl(finding.url, false);
+        const url = clinicSourceUrl(finding.url, false);
         if (url) {
           const link = addText(details, 'a', sourceNames[finding.source] + ' · ' + finding.title);
           link.href = url;
@@ -1804,7 +1841,11 @@
         };
         apply.onclick = () => {
           if (!current() || draftForm.elements.approved.disabled) return;
-          const { changes, skipped } = clinicFactDraftChanges(selected(), draftFields);
+          applyDraft();
+        };
+        function applyDraft(onlyEmpty = false) {
+          const targets = onlyEmpty ? new Map([...draftFields].filter(([, input]) => !input.value.trim())) : draftFields;
+          const { changes, skipped } = clinicFactDraftChanges(selected(), targets);
           for (const change of changes) change.input.value = change.value;
           if (changes.length) {
             applied = changes;
@@ -1816,7 +1857,7 @@
               : 'No new details were added to the draft.',
             ...skipped.map(({ field, reason }) => fieldNames[field] + ' · ' + reason)
           ].join(' ');
-        };
+        }
         editDraft.onclick = () => {
           if (current()) applied[0]?.input.focus();
         };
@@ -1831,6 +1872,7 @@
           editDraft.hidden = undo.hidden = true;
         };
         sources.after(actions, draftStatus);
+        if (prefill && !draftForm.elements.approved.disabled && selected().length) applyDraft(true);
       }
       results.replaceChildren(section);
       reviewStatus.textContent = findings.length ? 'Review ready. Your saved facts are unchanged.' :
@@ -1867,30 +1909,14 @@
     };
     host.addEventListener('clinic-facts-saved', clearReview);
 
-    function publicUrl(value, mapsOnly) {
-      if (!value.trim()) return '';
-      try {
-        const url = new URL(value.trim());
-        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || !url.hostname.includes('.')) return null;
-        if (mapsOnly && (url.protocol !== 'https:' || url.port ||
-            !((['google.com', 'www.google.com'].includes(url.hostname) && /^\/maps(?:\/|$)/.test(url.pathname)) ||
-            (url.hostname === 'maps.google.com' && url.pathname.startsWith('/')) ||
-            (url.hostname === 'goo.gl' && /^\/maps\/[\w-]+$/.test(url.pathname)) ||
-            (url.hostname === 'maps.app.goo.gl' && /^\/[\w-]+$/.test(url.pathname))))) return null;
-        return url.href.length <= 2048 ? url.href : null;
-      } catch {
-        return null;
-      }
-    }
-
     function showSaved(data) {
       revision = data.revision;
       savedLinks = data;
       website.value = data.websiteUrl;
       maps.value = data.mapsUrl;
       links.replaceChildren();
-      for (const [label, url] of [['Open clinic website', publicUrl(data.websiteUrl, false)],
-        ['Open Google Maps listing', publicUrl(data.mapsUrl, true)]]) {
+      for (const [label, url] of [['Open clinic website', clinicSourceUrl(data.websiteUrl, false)],
+        ['Open Google Maps listing', clinicSourceUrl(data.mapsUrl, true)]]) {
         if (!url) continue;
         const link = document.createElement('a');
         link.textContent = label;
@@ -1916,8 +1942,8 @@
     form.onsubmit = async event => {
       event.preventDefault();
       if (!current() || busy || !Number.isInteger(revision)) return;
-      const websiteUrl = publicUrl(website.value, false);
-      const mapsUrl = publicUrl(maps.value, true);
+      const websiteUrl = clinicSourceUrl(website.value, false);
+      const mapsUrl = clinicSourceUrl(maps.value, true);
       website.setCustomValidity(websiteUrl === null ? 'Enter a public website URL beginning with https:// or http://.' : '');
       maps.setCustomValidity(mapsUrl === null ? 'Paste the HTTPS link from Google Maps.' : '');
       if (!form.reportValidity()) return;
@@ -1948,6 +1974,21 @@
       showSaved(data);
       note.textContent = '';
       setBusy(false);
+      const emptyDraft = [...draftFields.values()].every(input => !input.value.trim());
+      const background = welcomeReviews.get(locationId) || (clinicFactReviewAvailable && emptyDraft &&
+        (data.websiteUrl || data.mapsUrl) ? prepareWelcomeDraft(locationId, revision) : null);
+      if (background?.revision === revision) {
+        backgroundReview = background;
+        updateCheck();
+        reviewStatus.textContent = 'Preparing your clinic facts draft…';
+        const result = await background.promise;
+        if (current() && backgroundReview === background) {
+          backgroundReview = undefined;
+          updateCheck();
+          if (result?.sourceRevision === revision) renderReview(result, true);
+          else reviewStatus.textContent = 'The draft could not be prepared. Check the sources again or enter your facts.';
+        }
+      }
     } catch {
       if (current()) note.textContent = 'Couldn’t load source links. Reload Clinic profile to try again.';
     }
@@ -2276,6 +2317,7 @@
 
     const ruleWindows = rule => rule?.booking_windows || (rule
       ? [{days:rule.weekday_hours, opens:rule.opens_at, closes:rule.closes_at}] : [{}]);
+    let windowSequence = 0;
 
     function appendWindow({days = [], opens = '', closes = ''} = {}) {
       const window = document.createElement('fieldset');
@@ -2285,10 +2327,11 @@
           ${[1, 2, 3, 4, 5, 6, 0].map(day => `<label><input type="checkbox" name="weekdays" value="${day}">${week[day]}</label>`).join('')}
         </div>
         <p class="clinic-booking-days-count clinic-facts-hint" data-day-count></p>
-        <div class="clinic-booking-fields">
+        <div class="clinic-booking-fields clinic-booking-time-range">
           <label>From <input name="opens" type="time" required></label>
           <label>Until <input name="closes" type="time" required></label>
-        </div>`;
+        </div>
+        <p class="clinic-facts-hint clinic-booking-time-error" data-time-error aria-live="polite" hidden></p>`;
       for (const box of window.querySelectorAll('[name="weekdays"]')) box.checked = days.includes(Number(box.value));
       const updateDayCount = () => {
         const count = window.querySelectorAll('[name="weekdays"]:checked').length;
@@ -2296,8 +2339,24 @@
       };
       window.querySelector('.clinic-booking-days').addEventListener('change', updateDayCount);
       updateDayCount();
-      window.querySelector('[name="opens"]').value = opens.slice(0,5);
-      window.querySelector('[name="closes"]').value = closes.slice(0,5);
+      const from = window.querySelector('[name="opens"]');
+      const until = window.querySelector('[name="closes"]');
+      const timeError = window.querySelector('[data-time-error]');
+      timeError.id = 'clinic-booking-time-error-' + ++windowSequence;
+      until.setAttribute('aria-describedby', timeError.id);
+      from.value = opens.slice(0,5);
+      until.value = closes.slice(0,5);
+      const validateRange = () => {
+        const message = from.value && until.value && until.value <= from.value
+          ? 'Until must be later than From on the same day.' : '';
+        timeError.textContent = message;
+        timeError.hidden = !message;
+        until.setCustomValidity(message);
+        if (message) until.setAttribute('aria-invalid', 'true');
+        else until.removeAttribute('aria-invalid');
+      };
+      window.querySelector('.clinic-booking-time-range').addEventListener('input', validateRange);
+      validateRange();
       if (windowList.children.length) {
         const remove = channelButton('Remove these hours', () => {
           window.remove();
@@ -2968,6 +3027,13 @@
         }
       });
       options.append(go);
+      const locationId = byId('clinic-location').value;
+      if (welcomeReviews.has(locationId)) options.append(channelButton('Review Clinic Facts', () => {
+        restoreFocus = false;
+        dialog.close();
+        switchWorkspaceView('profile', true);
+        byId('clinic-profile-title').focus();
+      }, true));
       if (plan.length > 1) nav.prepend(channelButton('Choose another channel', () => chooseChannel(plan, chooseGoal), true));
     }
 
@@ -5947,6 +6013,15 @@
   };
 
   async function authenticated(session) {
+    if (session?.user?.id !== state.session?.user?.id) {
+      welcomeReviews.clear();
+      welcomeAccount = undefined;
+      welcomeOpenedFor = undefined;
+      if (welcome.open) welcome.close();
+      byId('clinic-create-form').reset();
+      byId('clinic-create-form').elements.clinicName.readOnly = false;
+      byId('clinic-welcome-status').textContent = '';
+    }
     state.session = session;
     renderWorkspaceIdentity();
     operationsAvailable = false;
@@ -6091,20 +6166,87 @@
       status(error.code === 'otp_expired' ? 'This code is invalid or expired. Try again or request a new email.' : error.message, 'error');
     } finally { setSignInBusy(false); }
   });
-  byId('clinic-create-form').addEventListener('submit', async event => {
+  function openClinicWelcome() {
+    if (welcome.open || byId('clinic-create').hidden) return;
+    const form = byId('clinic-create-form');
+    for (const field of [form.elements.websiteUrl, form.elements.mapsUrl]) {
+      field.closest('label').hidden = field.disabled = !clinicFactReviewAvailable;
+    }
+    welcome.showModal();
+    form.elements.clinicName.focus();
+  }
+
+  const welcomeForm = byId('clinic-create-form');
+  const welcomeButton = welcomeForm.querySelector('[type="submit"]');
+  const welcomeClose = byId('clinic-welcome-close');
+  const welcomeStatus = byId('clinic-welcome-status');
+  byId('clinic-open-welcome').onclick = openClinicWelcome;
+  welcomeClose.onclick = () => welcome.close();
+  welcome.addEventListener('cancel', event => {
+    if (welcomeButton.disabled) event.preventDefault();
+  });
+  welcome.addEventListener('input', event => event.target.setCustomValidity?.(''));
+  welcomeForm.addEventListener('submit', async event => {
     event.preventDefault();
-    const button = event.target.querySelector('button'); button.disabled = true;
-    const data = new FormData(event.target);
+    if (welcomeButton.disabled) return;
+    const { clinicName, websiteUrl, mapsUrl } = welcomeForm.elements;
+    const name = clinicName.value.trim();
+    const website = clinicFactReviewAvailable ? clinicSourceUrl(websiteUrl.value, false) : '';
+    const maps = clinicFactReviewAvailable ? clinicSourceUrl(mapsUrl.value, true) : '';
+    clinicName.setCustomValidity(name.length < 2 ? 'Enter a clinic name with at least two characters.' : '');
+    websiteUrl.setCustomValidity(website === null ? 'Enter a public website URL beginning with https:// or http://.' : '');
+    mapsUrl.setCustomValidity(maps === null ? 'Paste the HTTPS link from Google Maps.' : '');
+    if (!welcomeForm.reportValidity()) return;
+    welcomeButton.disabled = welcomeClose.disabled = true;
+    const user = state.session?.user?.id;
+    const current = () => user && user === state.session?.user?.id;
+    welcomeStatus.textContent = 'Preparing your workspace…';
     try {
-      const accountId = await request('/clinic/onboard', { method: 'POST', body: JSON.stringify({
-        accountName: data.get('accountName'), locationName: data.get('locationName')
-      }) });
-      await refreshAccounts(accountId);
-      focusSetupChannel(initialSelection);
+      if (!welcomeAccount) {
+        const accountId = await request('/clinic/onboard', { method: 'POST', body: JSON.stringify({
+          accountName: name, locationName: name
+        }) });
+        if (!current()) return;
+        welcomeAccount = { accountId };
+        clinicName.readOnly = true;
+      }
+      const { accountId } = welcomeAccount;
+      const locations = await request('/clinic/locations?accountId=' + encodeURIComponent(accountId));
+      if (!current()) return;
+      const locationId = locations[0]?.id;
+      if (!locationId) throw Error('The new clinic location could not be loaded.');
+      if ((website || maps) && !welcomeAccount.sourceRevision) {
+        const { data, error } = await timedRead(state.client.rpc('workspace_clinic_fact_sources', {
+          p_location: locationId, p_website_url: website, p_maps_url: maps, p_revision: 0
+        }));
+        if (!current()) return;
+        if (error) {
+          const saved = await timedRead(state.client.rpc('workspace_clinic_fact_sources', { p_location: locationId }));
+          if (!current()) return;
+          if (saved.error || saved.data?.websiteUrl !== website || saved.data?.mapsUrl !== maps) {
+            throw Error('The workspace is ready. Try saving the links again, or clear them and continue.');
+          }
+          welcomeAccount.sourceRevision = saved.data.revision;
+        } else welcomeAccount.sourceRevision = data.revision;
+        prepareWelcomeDraft(locationId, welcomeAccount.sourceRevision);
+      }
+      await refreshAccounts(accountId, locationId);
+      if (!current()) return;
+      if (byId('clinic-location').value !== locationId) throw Error('Your workspace is ready. Try opening it again.');
       initialSelection = null;
-      status('Your workspace was created. Channel requests need verification before going live.', 'success');
-    } catch (error) { status(error.message, 'error'); }
-    finally { button.disabled = false; }
+      welcomeAccount = undefined;
+      welcome.close();
+      welcomeForm.reset();
+      clinicName.readOnly = false;
+      switchWorkspaceView('setup', true);
+      const trigger = byId('clinic-connect-next-action');
+      openSetupJourney(trigger, 'eden-connect-journey:' + user + ':' + locationId, [], undefined);
+      status('Your workspace is ready.', 'success');
+    } catch (error) {
+      if (current()) welcomeStatus.textContent = error.message;
+    } finally {
+      welcomeButton.disabled = welcomeClose.disabled = false;
+    }
   });
   byId('clinic-signout').addEventListener('click', async () => {
     closeManualBooking();

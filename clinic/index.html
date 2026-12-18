@@ -23,7 +23,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <link rel="icon" type="image/png" href="/assets/clinicnet-favicon.png?v=brand-3">
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="stylesheet" href="/assets/desktop-navigation.css">
-<link rel="stylesheet" href="/assets/clinic.css?v=clinic-booking-days-1">
+<link rel="stylesheet" href="/assets/clinic.css?v=clinic-welcome-1">
 <link rel="stylesheet" href="/assets/ask-eden.css?v=feedback-2">
 <link rel="stylesheet" href="/assets/brand-actions.css?v=1">
 <script src="/assets/navigation.js?v=2"></script>
@@ -33,7 +33,7 @@ window.edenClinicConfigRequest = fetch(window.edenClinicApi + '/clinic/public-co
 <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script defer src="/assets/clinic-rescue.js?v=visit-review-clarity-1"></script>
 <script defer src="/assets/clinic-operations.js?v=3"></script>
-<script defer src="/assets/clinic.js?v=clinic-booking-days-1"></script>
+<script defer src="/assets/clinic.js?v=clinic-welcome-1"></script>
 </head><body data-page="clinic" data-header="visible" data-footer="visible">
 <a class="skip-link" href="#main-content">Skip to content</a>
 <header class="ecn-site-header">
@@ -120,13 +120,23 @@ fetchpriority="high"
   <div id="clinic-authenticated" hidden>
     <div class="clinic-toolbar"><span id="clinic-identity"></span><button id="clinic-signout" type="button" class="clinic-secondary">Sign out</button></div>
     <section id="clinic-create" class="clinic-panel" hidden>
-      <div class="clinic-panel-head"><div><h2>Create your first location</h2><p>Your account can hold multiple locations or departments.</p></div></div>
-      <form id="clinic-create-form" class="clinic-form clinic-grid">
-        <label>Business name<input name="accountName" maxlength="120" minlength="2" required placeholder="e.g. Northside Dental Group"></label>
-        <label>First location<input name="locationName" maxlength="120" minlength="2" required placeholder="e.g. Main Street Clinic"></label>
-        <button type="submit">Create workspace</button>
-      </form>
+      <h2>Create your clinic workspace</h2>
+      <button type="button" id="clinic-open-welcome">Start setup</button>
     </section>
+    <dialog id="clinic-welcome" class="clinic-journey" aria-labelledby="clinic-welcome-title">
+      <h2 id="clinic-welcome-title">Tell us about your clinic</h2>
+      <p>Eden can use your public links to draft clinic details for you to review.</p>
+      <form id="clinic-create-form" class="clinic-form">
+        <label>Clinic name<input name="clinicName" maxlength="120" minlength="2" required placeholder="Northside Dental Clinic"></label>
+        <label>Website URL (optional)<input name="websiteUrl" type="url" maxlength="2048" placeholder="https://your-clinic.com"></label>
+        <label>Google Maps URL (optional)<input name="mapsUrl" type="url" maxlength="2048" placeholder="https://maps.app.goo.gl/…"></label>
+        <p class="clinic-save-status" id="clinic-welcome-status" role="status"></p>
+        <div class="clinic-journey-nav">
+          <button type="submit">Continue</button>
+          <button id="clinic-welcome-close" class="clinic-secondary" type="button">Close</button>
+        </div>
+      </form>
+    </dialog>
 
     <div id="clinic-dashboard" hidden>
       <section class="clinic-panel clinic-selectors" aria-label="Workspace selection">
