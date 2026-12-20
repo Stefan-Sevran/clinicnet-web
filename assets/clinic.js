@@ -152,6 +152,7 @@
   let acceptingInvite;
   let staffEmailAvailable = false;
   let staffMessengerConfirmationAvailable = false;
+  let messengerBookingConfirmationAvailable = false;
   let clinicFactReviewAvailable = false;
   let backgroundRefresh = false;
   let lastInboxPoll = 0;
@@ -3535,6 +3536,52 @@
     return link;
   }
 
+  function bookingConfirmationRequest(event, revision, action) {
+    const path = '/clinic/messenger/booking-confirmation';
+    const scope = { accountId: event.account_id, locationId: event.location_id, eventKey: event.event_key, revision };
+    return action ? request(path, { method: 'POST', body: JSON.stringify({ ...scope, retry: action === 'retry' }) })
+      : request(path + '?' + new URLSearchParams(scope));
+  }
+
+  function bookingConfirmationStatus(event, revision) {
+    const row = document.createElement('div');
+    row.className = 'clinic-appointment-actions';
+    const message = document.createElement('small');
+    message.setAttribute('role', 'status');
+    const send = channelButton('Send Messenger confirmation', async () => {
+      const action = delivery === 'rejected' ? 'retry' : 'send';
+      show('sending');
+      try { show((await bookingConfirmationRequest(event, revision, action)).status); }
+      catch { show('needs_review'); }
+    });
+    const check = channelButton('Check delivery', async () => {
+      show('loading');
+      try { show((await bookingConfirmationRequest(event, revision)).status); }
+      catch { show('unavailable'); }
+    }, true);
+    let delivery;
+    function show(next) {
+      delivery = next;
+      message.textContent = ({
+        loading: 'Checking Messenger confirmation…', ready: 'Messenger confirmation is ready to send.',
+        sending: 'Sending Messenger confirmation…', sent: 'Confirmation sent in Messenger.',
+        rejected: 'Meta rejected the confirmation. The appointment is still booked.',
+        needs_review: 'Messenger delivery needs review. Check the conversation before sending again.',
+        claimed: 'Confirmation is being sent. Refresh to check delivery.',
+        unavailable: 'Messenger confirmation is unavailable. Check the conversation.',
+        skipped: 'No confirmation was sent. Check the appointment and Messenger conversation.',
+        changed: 'The booking changed. Refresh to check the current appointment.'
+      })[next] || 'Messenger confirmation needs review.';
+      send.textContent = next === 'rejected' ? 'Retry Messenger confirmation' : 'Send Messenger confirmation';
+      send.hidden = send.disabled = !['ready', 'rejected'].includes(next);
+      check.hidden = !['claimed', 'needs_review', 'unavailable'].includes(next);
+    }
+    row.append(message, send, check);
+    show('loading');
+    bookingConfirmationRequest(event, revision).then(result => show(result.status), () => show('unavailable'));
+    return row;
+  }
+
   function messengerConfirmation(event, latest, messengerLink, previousPanel, visit) {
     if (event.channel !== 'facebook_messenger' || event.details?.demo === true ||
         latest?.action !== 'booked' || latest.recorded_action === 'cancelled' ||
@@ -3633,6 +3680,9 @@
       panel.append(status);
     }
     panel.append(actions);
+    if (messengerBookingConfirmationAvailable && reference && latest.recorded_action === 'booked' && timeUntil > 0) {
+      panel.append(bookingConfirmationStatus(event, latest.created_at));
+    }
     if (reviewReschedule) {
       const review = document.createElement('details');
       review.className = 'clinic-inbox-detail clinic-reschedule-message';
@@ -5033,6 +5083,12 @@
         saved = true;
         progress.textContent = 'Saved. Updating Daily Action…';
         const followups = await getFollowups(event.account_id, event.location_id);
+        const booked = followups.find(row => row.event_key === event.event_key && row.recorded_action === 'booked');
+        if (action === 'booked' && booked && messengerBookingConfirmationAvailable &&
+            event.channel === 'facebook_messenger' && event.details?.demo !== true) {
+          progress.textContent = 'Booked. Sending Messenger confirmation…';
+          await bookingConfirmationRequest(event, booked.created_at, 'send').catch(() => null);
+        }
         if (generation !== state.generation) return;
         loadedGeneration = ++state.generation;
         state.followups = new Map(followups.map(row => [row.event_key, row]));
@@ -6574,6 +6630,7 @@
         if (!window.supabase?.createClient) throw Error('Sign-in could not load. Please refresh the page.');
         staffEmailAvailable = config.staffEmailAvailable === true;
         staffMessengerConfirmationAvailable = config.staffMessengerConfirmationAvailable === true;
+        messengerBookingConfirmationAvailable = config.messengerBookingConfirmationAvailable === true;
         clinicFactReviewAvailable = config.clinicFactReviewAvailable === true;
         messengerSetupAvailable = config.messengerSetupAvailable === true;
         messengerOnboardingCheckAvailable = config.messengerOnboardingCheckAvailable === true;
