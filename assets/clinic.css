@@ -1556,3 +1556,126 @@ body.clinic-workspace-signed-in #clinic-dashboard .clinic-inbox-filters button[a
 }
 #clinic-dashboard h1:has(+ .clinic-workspace-context) { margin-block-end: .25rem; }
 .clinic-auto-booking [data-booking-list-status]:not(:empty) { margin-block-end: 1rem; }
+
+/* Workspace feedback and setup cues */
+.clinic-booking-toast:empty { display: none; }
+.clinic-booking-toast {
+  position: fixed;
+  z-index: 30;
+  inset-inline-end: max(1rem, env(safe-area-inset-right));
+  bottom: calc(1.25rem + env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .8rem 1rem;
+  border: 1px solid #c3e7d4;
+  border-radius: .8rem;
+  background: #effaf4;
+  color: #176345;
+  box-shadow: 0 6px 24px #173c2a23;
+  font-weight: 650;
+}
+.clinic-booking-toast svg {
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 50%;
+  background: #d7f0e3;
+}
+.clinic-opening-workspace:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  margin-block: 1rem;
+  padding: .8rem 1rem;
+  border: 1px solid #e6def6;
+  border-radius: .8rem;
+  background: #f7f3ff;
+  color: #382366;
+  font-weight: 650;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .clinic-booking-toast:not(:empty) { animation: clinic-booking-in .24s ease-out; }
+  .clinic-opening-workspace:not([hidden]) img { animation: clinic-logo-pulse 1.65s ease-in-out infinite; }
+  @keyframes clinic-booking-in {
+    from { opacity: 0; transform: translateY(.45rem) scale(.97); }
+  }
+  @keyframes clinic-logo-pulse {
+    50% { transform: scale(.88); opacity: .65; }
+  }
+}
+.clinic-live-label {
+  --clinic-dot-color: #198454;
+  display: inline-flex;
+  align-items: baseline;
+  gap: .42rem;
+}
+.clinic-live-label::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: .43rem;
+  height: .43rem;
+  border-radius: 50%;
+  background: var(--clinic-dot-color);
+  align-self: center;
+}
+#clinic-alert-sound[aria-pressed="false"] { --clinic-dot-color: #858398; }
+.clinic-messenger-steps .clinic-connect-stage .clinic-live-label { margin-inline-start: .65rem; }
+.clinic-workspace-rail .clinic-view-switch a:hover,
+.clinic-workspace-controls summary:hover,
+.clinic-workspace-controls details[open] > summary { background: var(--eden-workspace-soft, #f1edfb); }
+.clinic-workspace-popover h2 {
+  margin: 0 0 .4rem;
+  padding-inline: .55rem;
+  font-size: 1.12rem;
+}
+.clinic-workspace-popover .clinic-popover-action,
+.clinic-workspace-popover #clinic-alert-sound:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: .55rem;
+  font: inherit;
+  text-decoration: none;
+}
+.clinic-workspace-popover #clinic-identity { margin: .2rem .55rem .4rem; }
+.clinic-messenger-inbox-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  width: fit-content;
+  padding: .36rem .48rem;
+  border-radius: .4rem;
+  color: #5035aa;
+  font-weight: 650;
+}
+.clinic-messenger-inbox-link:is(:hover, :focus-visible) { background: #f1edfb; }
+.clinic-messenger-inbox-link svg, .clinic-setup-note svg { flex: none; width: 1.12rem; height: 1.12rem; }
+.clinic-setup-note {
+  display: flex;
+  align-items: flex-start;
+  gap: .55rem;
+  padding: .65rem .75rem;
+  border-radius: .65rem;
+  background: #f7f4fc;
+  color: #403563;
+  line-height: 1.45;
+}
+.clinic-setup-note svg { margin-top: .12rem; color: #5539ba; }
+.clinic-website-connection { padding: .12rem 0 .6rem; }
+.clinic-website-connection .clinic-setup-note { cursor: pointer; }
+.clinic-website-connection .clinic-setup-note:is(:hover, :focus-visible) { background: #eee8fb; }
+.clinic-website-connection ol { margin: .65rem 0; padding-inline-start: 2.35rem; }
+.clinic-website-connection li + li { margin-top: .42rem; }
+.clinic-website-connection li::marker { color: #5539ba; font-weight: 650; }
+.clinic-receptionist-actions { display: flex; flex: 1 0 100%; align-items: stretch; flex-wrap: wrap; gap: .55rem; }
+.clinic-receptionist-actions > :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding-block: .55rem;
+  margin: 0;
+  line-height: 1.3;
+}

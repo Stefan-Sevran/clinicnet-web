@@ -192,6 +192,16 @@
     feedback.dataset.kind = kind;
     feedback.dataset.workspaceReady = String(workspaceReady);
   };
+  let bookingToastTimer;
+  function announceBooking() {
+    const toast = byId('clinic-booking-toast');
+    clearTimeout(bookingToastTimer);
+    const label = document.createElement('span');
+    label.textContent = 'Appointment booked.';
+    toast.innerHTML = workspaceIcon('check');
+    toast.append(label);
+    bookingToastTimer = setTimeout(() => toast.replaceChildren(), 5500);
+  }
   const empty = (container, message) => {
     container.replaceChildren();
     const p = document.createElement('p');
@@ -617,7 +627,10 @@
     steps[1].querySelector('h3').hidden = choosingPage;
     show('clinic-messenger-launch-step', activeStep === 4);
     show('clinic-messenger-activate', activeStep === 4);
-    byId('clinic-messenger-page').textContent = activeStep
+    const patientRepliesOn = selfService && connected && !paused;
+    const pageLabel = byId('clinic-messenger-page');
+    pageLabel.classList.toggle('clinic-live-label', !activeStep && patientRepliesOn);
+    pageLabel.textContent = activeStep
       ? 'Step ' + activeStep + ' of 4 · ' + setup.clinicName
       : paused ? 'Messenger automation paused · ' + setup.clinicName
       : selfService && connected ? 'Patient replies are on · ' + setup.clinicName
@@ -636,6 +649,13 @@
       }
       badge.hidden = Boolean(activeStep);
       badge.textContent = label;
+      const showLive = step === steps[2] && setup.testPassed && patientRepliesOn && !activeStep;
+      if (showLive) {
+        const live = document.createElement('span');
+        live.className = 'clinic-live-label';
+        live.textContent = 'Patient replies are on';
+        badge.append(live);
+      }
       badge.dataset.connected = String(done);
     }
     const complete = selfService ? setup.testPassed && (!setupTest || Boolean(test)) : connected && Boolean(test);
@@ -710,6 +730,7 @@
       selfService ? 'Send a private test booking to check Eden’s reply.' :
         'Send a private message to check that Eden replies and brings the inquiry here.';
     if (paused) instruction = 'An owner can resume Messenger automation in Settings before a private test.';
+    if (!activeStep && complete && patientRepliesOn) instruction = '';
     if (help.textContent !== instruction) help.textContent = instruction;
     byId('clinic-messenger-test-instructions').hidden = !canSend;
     byId('clinic-messenger-test-recovery').hidden = !opened;
@@ -1175,6 +1196,10 @@
       revenue:'<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 16v-3m4 3V8m4 8v-5"/>',
       profile:'<path d="M5 20V6h14v14M3 20h18M9 10h6m-6 4h6"/>',
       settings:'<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',
+      check:'<path d="m6 12 4 4 8-8"/>',
+      chat:'<path d="M4 5h16v11h-8l-5 4v-4H4zM8 10h8"/>',
+      exit:'<path d="M10 4H5v16h5m-1-8h12m-4-4 4 4-4 4"/>',
+      phone:'<path d="M5 4h4l2 4-3 2a13 13 0 0 0 6 6l2-3 4 2v4c-7 3-18-8-15-15Z"/>',
       bell:'<path d="M5 17h14l-2-3v-4a5 5 0 0 0-10 0v4l-2 3Zm5 3a2 2 0 0 0 4 0"/>'
     };
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths[name] + '</svg>';
@@ -1187,7 +1212,7 @@
       <summary>${workspaceIcon('bell')}<span>Alerts</span><span id="clinic-alert-count" hidden></span></summary>
       <section class="clinic-workspace-popover" aria-label="Recent clinic activity">
         <h2>Recent clinic activity</h2>
-        <button type="button" id="clinic-alert-sound" aria-pressed="false">Enable alert sound</button>
+        <button type="button" id="clinic-alert-sound" class="clinic-live-label" aria-pressed="false">Enable alert sound</button>
         <ul id="clinic-support-alerts" aria-label="Eden support" hidden></ul>
         <ul id="clinic-workspace-alerts" aria-label="Recent activity"></ul>
       </section>
@@ -1196,9 +1221,9 @@
       <summary>${workspaceIcon('settings')}<span>Account</span></summary>
       <div class="clinic-workspace-popover">
         <div id="clinic-workspace-identity"></div>
-        <button type="button" id="clinic-open-settings">Settings</button>
-        <button type="button" id="clinic-open-support">Ask Eden</button>
-        <a href="/">Eden services</a>
+        <button type="button" id="clinic-open-settings" class="clinic-popover-action">${workspaceIcon('settings')}Settings</button>
+        <button type="button" id="clinic-open-support" class="clinic-popover-action">${workspaceIcon('chat')}Ask Eden</button>
+        <a href="/" class="clinic-popover-action">${workspaceIcon('setup')}Eden services</a>
       </div>
     </details>`;
     const menu = controls.querySelector('#clinic-account-menu');
@@ -1220,6 +1245,10 @@
     };
     const toolbar = byId('clinic-identity').closest('.clinic-toolbar');
     menu.querySelector('#clinic-workspace-identity').append(toolbar);
+    byId('clinic-identity').classList.add('clinic-live-label');
+    const signOut = byId('clinic-signout');
+    signOut.classList.add('clinic-popover-action');
+    signOut.insertAdjacentHTML('afterbegin', workspaceIcon('exit'));
     menu.querySelector('#clinic-open-settings').onclick = () => {
       menu.open = false;
       switchWorkspaceView('settings',true);
@@ -2930,7 +2959,14 @@
       pending ? 'Waiting for the first website request.' :
       canManageClinic ? 'Set up or resume your website receptionist.' : 'A clinic owner or admin can set up the receptionist.';
     if (!canManageClinic) return;
-    row.append(channelButton('Back to clinic profile', () => {
+    if (!connected && !pending) {
+      detail.classList.add('clinic-setup-note');
+      detail.insertAdjacentHTML('afterbegin', workspaceIcon('chat'));
+    }
+    const actions = document.createElement('div');
+    actions.className = 'clinic-receptionist-actions';
+    row.append(actions);
+    actions.append(channelButton('Back to clinic profile', () => {
       switchWorkspaceView('profile',true);
       focusProfileControl(byId('clinic-profile-title'));
     }, true));
@@ -2941,9 +2977,9 @@
       editor.target = '_blank';
       editor.rel = 'noopener noreferrer';
       editor.textContent = 'Open live editor in a new tab';
-      row.append(editor);
+      actions.append(editor);
     } else {
-      row.append(channelButton(publishedWebsite || connected ? 'Open AI receptionist editor' : 'Set up AI receptionist',openWebsiteSetup));
+      actions.append(channelButton(publishedWebsite || connected ? 'Open AI receptionist editor' : 'Set up AI receptionist',openWebsiteSetup));
     }
     if (!pending && !connected && !receptionistUrl && connection) return;
 
@@ -2953,7 +2989,8 @@
     instructions.dataset.location = locationId;
     instructions.open = existing?.dataset.location === locationId && existing.open;
     const title = document.createElement('summary');
-    title.textContent = 'Connect your AI receptionist to your website';
+    title.className = 'clinic-setup-note';
+    title.innerHTML = workspaceIcon('setup') + 'Connect your AI receptionist to your website';
     instructions.append(title);
     const steps = document.createElement('ol');
     const copyStep = document.createElement('li');
@@ -3042,6 +3079,8 @@
       row.append(channelButton('Check phone setup',checkPhoneSetup,true));
     } else {
       detail.textContent = 'Request a forwarding number for this clinic. Once it is assigned, you can forward unanswered calls and test the line here.';
+      detail.classList.add('clinic-setup-note');
+      detail.insertAdjacentHTML('afterbegin', workspaceIcon('phone'));
       if (canManageClinic) row.append(channelButton('Start phone setup',button=>requestConnection('ai_phone',button)));
     }
   }
@@ -3532,7 +3571,9 @@
     link.href = url.href;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.textContent = hasConversation ? 'Reply in Meta Inbox' : 'Open Meta Inbox';
+    link.className = 'clinic-messenger-inbox-link';
+    link.dataset.conversation = String(hasConversation);
+    link.innerHTML = workspaceIcon('chat') + (hasConversation ? 'Reply in Meta Inbox' : 'Open Meta Inbox');
     return link;
   }
 
@@ -3633,7 +3674,9 @@
     const feedback = document.createElement('small');
     feedback.setAttribute('role', 'status');
     if (messengerLink) {
-      messengerLink.textContent = messengerLink.textContent === 'Reply in Meta Inbox' ? 'Open Messenger conversation' : 'Open Meta Inbox';
+      if (messengerLink.dataset.conversation === 'true') {
+        messengerLink.innerHTML = workspaceIcon('chat') + 'Open Messenger conversation';
+      }
       actions.append(messengerLink);
     }
 
@@ -3677,6 +3720,7 @@
       if (!text) continue;
       const status = document.createElement('small');
       status.textContent = text;
+      if (text === 'Plans to attend') status.classList.add('clinic-live-label');
       panel.append(status);
     }
     panel.append(actions);
@@ -4928,14 +4972,17 @@
       }
       saved = true;
       closeManualBooking();
-      addBookingResult.textContent = walkin ? 'Walk-in recorded. You can add the amount collected or link an Eden request.' : 'Appointment booked.';
-      addBookingResult.hidden = false;
+      if (walkin) {
+        addBookingResult.textContent = 'Walk-in recorded. You can add the amount collected or link an Eden request.';
+        addBookingResult.hidden = false;
+      } else announceBooking();
       inboxFilter = 'booked';
       await refreshActivity();
       if (workspaceView === 'daily' && !openBookedActivity(eventKey)) addBookingButton.focus();
     } catch {
       if (saved) {
         addBookingResult.textContent = 'Appointment booked. Refresh Daily Action to see it.';
+        addBookingResult.hidden = false;
       } else if (manualBooking === booking) {
         addBookingFeedback.textContent = 'Could not verify the booking. Retry this form to check.';
         addBookingFeedback.hidden = false;
@@ -5095,8 +5142,9 @@
         if (action === 'booked') inboxFilter = 'booked';
         renderDailyInbox();
         renderTodayAppointments(event.location_id);
-        status({
-          booked: 'Appointment booked.', rescheduled: 'Appointment time updated.',
+        if (action === 'booked') announceBooking();
+        else status({
+          rescheduled: 'Appointment time updated.',
           cancelled: 'Booking cancelled.', restored: 'Booking restored.'
         }[action], 'success');
         const confirmation = event.channel === 'facebook_messenger' && (action === 'rescheduled' ? 'reschedule' : true);
@@ -6412,10 +6460,13 @@
     finally { setSignInBusy(false); }
   });
 
+  let verifyingSignInCode = false;
   codeForm.addEventListener('submit', async event => {
     event.preventDefault();
     if (verifyButton.disabled || !emailInput.reportValidity()) return;
     setSignInBusy(true);
+    verifyingSignInCode = true;
+    show('clinic-opening-workspace', true);
     try {
       const { data, error } = await state.client.auth.verifyOtp({
         email: emailInput.value.trim(), token: codeInput.value, type: 'email'
@@ -6425,7 +6476,11 @@
       if (data.session.access_token !== state.session?.access_token) await authenticated(data.session);
     } catch (error) {
       status(error.code === 'otp_expired' ? 'This code is invalid or expired. Try again or request a new email.' : error.message, 'error');
-    } finally { setSignInBusy(false); }
+    } finally {
+      verifyingSignInCode = false;
+      show('clinic-opening-workspace', false);
+      setSignInBusy(false);
+    }
   });
   function openClinicWelcome() {
     if (welcome.open || byId('clinic-create').hidden) return;
@@ -6642,7 +6697,8 @@
         if (error) throw error;
         return data.session;
       });
-      state.client.auth.onAuthStateChange((_event, session) => {
+      state.client.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_IN' && verifyingSignInCode) return;
         setTimeout(() => {
           if (session?.access_token === state.session?.access_token) return;
           if (session && state.session && session.user?.id === state.session.user?.id) {

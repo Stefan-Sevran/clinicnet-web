@@ -89,3 +89,19 @@ body[data-page="home"] .eden-home-signin { min-width: auto; padding: .68rem 1.05
   .eden-home-mobile-demo span { font-weight: 500; }
   .eden-home-mobile-header a:focus-visible { outline: 2px solid #5134bd; outline-offset: 2px; }
 }
+
+@media (min-width: 860px) {
+  .eden-home-desktop-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: .5rem;
+  }
+  .eden-home-desktop-actions .ecn-desktop-cta { min-height: 46px; }
+  .eden-home-desktop-actions .eden-home-desktop-demo {
+    min-width: 0;
+    padding: .5rem .85rem;
+    text-align: center;
+  }
+  .eden-home-desktop-demo:focus-visible { outline: 2px solid #5134bd; outline-offset: 3px; }
+}

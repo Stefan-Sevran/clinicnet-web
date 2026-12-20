@@ -595,8 +595,10 @@ const ClinicRescue = (() => {
         } else {
           const unconfigured = el('section');
           unconfigured.className = 'clinic-panel clinic-rescue-current';
-          unconfigured.append(el('h2','Revenue rescued'),
-            el('p','Set up reporting below to see recorded collections and the Eden fee.'));
+          const note = el('p','Set up reporting below to see recorded collections and the Eden fee.');
+          note.className = 'clinic-setup-note';
+          note.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 16v-3m4 3V8m4 8v-5"/></svg>');
+          unconfigured.append(el('h2','Revenue rescued'),note);
           box.append(unconfigured);
         }
         if(prefs.data && !rows.data.length) box.append(el('p','Your first results report will appear after the seven-day pilot.'));
