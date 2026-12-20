@@ -1245,8 +1245,8 @@
     };
     const toolbar = byId('clinic-identity').closest('.clinic-toolbar');
     menu.querySelector('#clinic-workspace-identity').append(toolbar);
-    byId('clinic-identity').classList.add('clinic-live-label');
-    const signOut = byId('clinic-signout');
+    toolbar.querySelector('#clinic-identity').classList.add('clinic-live-label');
+    const signOut = toolbar.querySelector('#clinic-signout');
     signOut.classList.add('clinic-popover-action');
     signOut.insertAdjacentHTML('afterbegin', workspaceIcon('exit'));
     menu.querySelector('#clinic-open-settings').onclick = () => {
