@@ -2957,31 +2957,23 @@
     const connected = connection?.status === 'connected';
     detail.textContent = connected ? 'Website requests are reaching Daily Action.' :
       pending ? 'Waiting for the first website request.' :
-      canManageClinic ? 'Set up or resume your website receptionist.' : 'A clinic owner or admin can set up the receptionist.';
+      canManageClinic ? '' : 'A clinic owner or admin can set up the receptionist.';
+    detail.hidden = !detail.textContent;
     if (!canManageClinic) return;
-    if (!connected && !pending) {
-      detail.classList.add('clinic-setup-note');
-      detail.insertAdjacentHTML('afterbegin', workspaceIcon('chat'));
-    }
     const actions = document.createElement('div');
     actions.className = 'clinic-receptionist-actions';
     row.append(actions);
-    actions.append(channelButton('Back to clinic profile', () => {
-      switchWorkspaceView('profile',true);
-      focusProfileControl(byId('clinic-profile-title'));
-    }, true));
     if (window.edenClinicPreview) {
       const editor = document.createElement('a');
       editor.className = 'clinic-messenger-primary-link';
       editor.href = 'https://clinicnet.live/clinic/?view=setup&setup=website_chat';
       editor.target = '_blank';
       editor.rel = 'noopener noreferrer';
-      editor.textContent = 'Open live editor in a new tab';
+      editor.textContent = 'Open AI receptionist editor';
       actions.append(editor);
     } else {
-      actions.append(channelButton(publishedWebsite || connected ? 'Open AI receptionist editor' : 'Set up AI receptionist',openWebsiteSetup));
+      actions.append(channelButton('Open AI receptionist editor',openWebsiteSetup));
     }
-    if (!pending && !connected && !receptionistUrl && connection) return;
 
     const instructions = document.createElement('details');
     instructions.className = 'clinic-website-connection';
@@ -2990,7 +2982,7 @@
     instructions.open = existing?.dataset.location === locationId && existing.open;
     const title = document.createElement('summary');
     title.className = 'clinic-setup-note';
-    title.innerHTML = workspaceIcon('setup') + 'Connect your AI receptionist to your website';
+    title.textContent = 'Connect your AI receptionist to your website';
     instructions.append(title);
     const steps = document.createElement('ol');
     const copyStep = document.createElement('li');
@@ -3002,8 +2994,8 @@
       input.type = 'url';
       input.readOnly = true;
       input.value = receptionistUrl;
-      input.setAttribute('aria-label','Receptionist URL');
-      const copy = channelButton('Copy link',async button=>{
+      input.setAttribute('aria-label','AI receptionist URL');
+      const copy = channelButton('Copy your AI receptionist URL',async button=>{
         try {
           await navigator.clipboard.writeText(input.value);
           button.textContent = 'Copied';

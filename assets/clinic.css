@@ -1663,11 +1663,20 @@ body.clinic-workspace-signed-in #clinic-dashboard .clinic-inbox-filters button[a
 }
 .clinic-setup-note svg { margin-top: .12rem; color: #5539ba; }
 .clinic-website-connection { padding: .12rem 0 .6rem; }
-.clinic-website-connection .clinic-setup-note { cursor: pointer; }
+.clinic-website-connection summary.clinic-setup-note { display: list-item; cursor: pointer; list-style-position: inside; }
 .clinic-website-connection .clinic-setup-note:is(:hover, :focus-visible) { background: #eee8fb; }
 .clinic-website-connection ol { margin: .65rem 0; padding-inline-start: 2.35rem; }
 .clinic-website-connection li + li { margin-top: .42rem; }
 .clinic-website-connection li::marker { color: #5539ba; font-weight: 650; }
+.clinic-website-connection .clinic-messenger-copy-field { flex-wrap: wrap; gap: .45rem; }
+.clinic-website-connection .clinic-messenger-copy-field > :is(input, button.clinic-secondary) {
+  box-sizing: border-box;
+  height: 44px;
+  margin: 0;
+  border: 1px solid #d6cbed;
+  border-radius: .55rem;
+}
+.clinic-website-connection .clinic-messenger-copy-field input { flex: 1 1 15rem; padding: 0 .75rem; }
 .clinic-receptionist-actions { display: flex; flex: 1 0 100%; align-items: stretch; flex-wrap: wrap; gap: .55rem; }
 .clinic-receptionist-actions > :is(a, button) {
   display: inline-flex;
